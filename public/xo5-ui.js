@@ -72,6 +72,11 @@
 // «⏸️ Вернуть паузу» (отмена готовности), повторное нажатие возвращает
 // «Продолжить»; «Отменить игру» доступна всегда. Замена происходит
 // через перерисовку updatePauseUI() на снапшоте документа паузы.
+// 1.0.24: НАПОМИНАНИЕ «Ваш ход! Пора сделать ход.» ПОВТОРЯЕТСЯ каждые
+// 10 секунд (MOVE_REMINDER_REPEAT_MS) после первого появления — пока
+// не сделан ход (turnStartTime сменился) или партия не вышла из
+// playing (пауза/завершение/отмена). Время ПЕРВОГО появления не
+// изменено (MOVE_REMINDER_MS = 60 с). Сброс повторов в resetGameDom().
 // База 1.0.9 не изменена, кроме двух документированных строк:
 // markReturningUser() в showScreen (ветка лобби) и clearReturningUser()
 // в успешном удалении аккаунта.
@@ -92,11 +97,15 @@ import * as core from './xo5-core.js';
 import * as online from './xo5-online.js';
 import * as bot from './xo5-bot.js';
 // ---------- Версия модуля и регистрация в реестре ----------
-export const MODULE_VERSION = '1.0.23';
+export const MODULE_VERSION = '1.0.24';
 if (typeof window !== 'undefined') {
 window.XO5_VERSIONS = window.XO5_VERSIONS || {};
 window.XO5_VERSIONS.ui = MODULE_VERSION;
 }
+// ---------- 1.0.24: интервал повтора напоминания о ходе ----------
+// Первое появление остаётся за MOVE_REMINDER_MS (60 с, xo5-constants),
+// далее плашка повторяется с этим шагом, пока ход не сделан.
+const MOVE_REMINDER_REPEAT_MS = 10000;
 // ---------- мелкие чистые утилиты ----------
 export function escapeHtml(value) {
 if (value === null || value === undefined) return '';
@@ -1189,10 +1198,21 @@ const pct = Math.max(0, (remaining / TURN_AUTO_END_TIME) * 100);
 bar.style.width = pct + '%';
 txt.textContent = formatTime(remaining);
 const myS = user.uid === core.gameState.playerX ? 'X' : 'O';
-if (core.gameState.currentTurn === myS && elapsed >= MOVE_REMINDER_MS && lastReminderTurnLocal !== core.gameState.turnStartTime) {
-lastReminderTurnLocal = core.gameState.turnStartTime;
+// 1.0.24: первое появление напоминания — как прежде (MOVE_REMINDER_MS);
+// далее повторы каждые MOVE_REMINDER_REPEAT_MS, пока мой ход и статус
+// playing; смена хода (turnStartTime) сбрасывает цикл через lastReminderTurnLocal
+if (core.gameState.currentTurn === myS && elapsed >= MOVE_REMINDER_MS) {
+const ts = core.gameState.turnStartTime;
+if (lastReminderTurnLocal !== ts) {
+lastReminderTurnLocal = ts;
+nextReminderAt = now + MOVE_REMINDER_REPEAT_MS;
 showTopNotification('\u{1F514} Ваш ход! Пора сделать ход.', false);
 playBellSound();
+} else if (now >= nextReminderAt) {
+nextReminderAt = now + MOVE_REMINDER_REPEAT_MS;
+showTopNotification('\u{1F514} Ваш ход! Пора сделать ход.', false);
+playBellSound();
+}
 }
 if (elapsed >= TURN_AUTO_END_TIME) {
 bar.style.width = '0%';
@@ -1210,6 +1230,7 @@ document.getElementById('turn-timer-text').textContent = '\u221E';
 }
 }
 let lastReminderTurnLocal = 0;
+let nextReminderAt = 0; // 1.0.24: метка времени следующего повтора напоминания
 export function startTimerUpdate() {
 stopTimerUpdate();
 timerTick();
@@ -1479,6 +1500,7 @@ forcedDisconnect = false;
 lastOppResumeFlag = false;
 lastNudgeUi = '';
 lastReminderTurnLocal = 0;
+nextReminderAt = 0; // 1.0.24: сброс цикла повторов напоминания
 document.getElementById('disconnect-banner').classList.remove('active');
 document.getElementById('update-banner').classList.remove('active');
 document.getElementById('pause-request-banner').classList.remove('active');
