@@ -70,13 +70,18 @@
 // управление готовностью живёт только в модалке «Игра на паузе»:
 // не готов — «▶️ Продолжить»; после нажатия кнопка ЗАМЕНЯЕТСЯ на
 // «⏸️ Вернуть паузу» (отмена готовности), повторное нажатие возвращает
-// «Продолжить»; «Отменить игру» доступна всегда. Замена происходит
-// через перерисовку updatePauseUI() на снапшоте документа паузы.
+// «Продолжить»; «Отменить игру» доступна всегда.
 // 1.0.24: НАПОМИНАНИЕ «Ваш ход! Пора сделать ход.» ПОВТОРЯЕТСЯ каждые
 // 10 секунд (MOVE_REMINDER_REPEAT_MS) после первого появления — пока
 // не сделан ход (turnStartTime сменился) или партия не вышла из
-// playing (пауза/завершение/отмена). Время ПЕРВОГО появления не
-// изменено (MOVE_REMINDER_MS = 60 с). Сброс повторов в resetGameDom().
+// playing. Время ПЕРВОГО появления не изменено (MOVE_REMINDER_MS = 60 с).
+// 1.0.25: НАДЁЖНЫЕ КЛИКИ В МОДАЛКАХ ПАУЗ (лечение «пауза не снимается»):
+// кнопки #pause-buttons и #pause-request-buttons переведены на
+// data-action + ДЕЛЕГИРОВАНИЕ (один addEventListener на контейнер) —
+// клик больше не теряется, даже если innerHTML перерисован между
+// нажатием и отпусканием; перерисовка содержимого модалок теперь
+// только при смене сигнатуры состояния (моя готовность / чей запрос),
+// посекундный тик обновляет лишь текст лимита паузы.
 // База 1.0.9 не изменена, кроме двух документированных строк:
 // markReturningUser() в showScreen (ветка лобби) и clearReturningUser()
 // в успешном удалении аккаунта.
@@ -97,14 +102,12 @@ import * as core from './xo5-core.js';
 import * as online from './xo5-online.js';
 import * as bot from './xo5-bot.js';
 // ---------- Версия модуля и регистрация в реестре ----------
-export const MODULE_VERSION = '1.0.24';
+export const MODULE_VERSION = '1.0.25';
 if (typeof window !== 'undefined') {
 window.XO5_VERSIONS = window.XO5_VERSIONS || {};
 window.XO5_VERSIONS.ui = MODULE_VERSION;
 }
 // ---------- 1.0.24: интервал повтора напоминания о ходе ----------
-// Первое появление остаётся за MOVE_REMINDER_MS (60 с, xo5-constants),
-// далее плашка повторяется с этим шагом, пока ход не сделан.
 const MOVE_REMINDER_REPEAT_MS = 10000;
 // ---------- мелкие чистые утилиты ----------
 export function escapeHtml(value) {
@@ -209,6 +212,9 @@ let lastDotState = '';
 let botThinkingUi = false;
 let onlineTransitionPending = false;
 let onlineTransitionTimer = null;
+// 1.0.25: сигнатуры последнего рендера кнопок модалок пауз
+let lastPauseButtonsSig = '';
+let lastPauseReqSig = '';
 export function isFullscreen() { return fullscreenMode; }
 export function getSleepMode() { return sleepMode; }
 export function getAccountDeletionInProgress() { return accountDeletionInProgress; }
@@ -229,11 +235,6 @@ mc.classList.toggle('bot-mode', bot.isBotMode());
 mc.classList.toggle('touch-mode', core.getTouchMode());
 }
 // ---------- ТЕМА (v2.1.2; 1.0.12: подменю выбора и старт с тёмной) ----------
-// Предпочтение: 'light' | 'dark' | 'system'. Хранение: localStorage['xo5-theme'].
-// 1.0.12: при отсутствии сохранённого выбора стартуем с тёмной темы;
-// системная тема остаётся полноценным пунктом подменю.
-// Применение: атрибут data-theme на <html>; канвас читает его каждый кадр
-// (xo5-core.js 1.0.2); стили — каскадом html[data-theme="dark"] (styles 1.0.21).
 const THEME_STORAGE_KEY = 'xo5-theme';
 // 1.0.11: фирменные сплошные цвета адресной строки
 const THEME_COLOR_LIGHT = '#667eea';
@@ -339,8 +340,6 @@ window.closeTopSettings(); // 1.0.13: меню закрывается само �
 }
 initTheme();
 // ---------- 1.0.12: флаг возвращающегося игрока (для редиректа с визитки) ----------
-// Ставится при первом входе в лобби с активной сессией; читается index.html
-// (инлайн-скрипт до отрисовки) для перенаправления «своих» сразу в игру.
 const RETURNING_KEY = 'xo5-returning';
 export function markReturningUser() {
 try { localStorage.setItem(RETURNING_KEY, '1'); } catch (e) {}
@@ -816,10 +815,6 @@ hideBotButton();
 }
 }
 // ---------- 1.0.15: надёжный пересчёт канваса (поворот экрана, ресайз) ----------
-// На мобильных resize нередко стреляет ДО завершения компоновки, и
-// resizeCanvas() читает устаревший rect обёртки → поле оставалось узким
-// после поворота. orientationchange + ResizeObserver на обёртке ловят
-// ЛЮБОЕ изменение свободного места, rAF откладывает замер до после-layout.
 let canvasResizeRaf = 0;
 function scheduleCanvasResize() {
 if (!document.getElementById('game-screen').classList.contains('active')) return;
@@ -892,11 +887,6 @@ btn.title = 'Показать пароль';
 }
 };
 // ---------- 1.0.21: привязка глазика пароля через addEventListener ----------
-// Inline onclick в разметке ненадёжен (CSP/парсеры/расширения могли его
-// съесть — отсюда «глазик не переключается»). Здесь обработчик ставится
-// из модуля. Защиты: датасет-флаг от повторной привязки; пропуск, если
-// на кнопке уже есть inline onclick (btn.onclick) — иначе при смешанном
-// деплое (старый html + новый ui) toggle сработает дважды за клик.
 (function bindEyeButton() {
 const btn = document.getElementById('eye-btn');
 if (!btn) return;
@@ -1200,7 +1190,7 @@ txt.textContent = formatTime(remaining);
 const myS = user.uid === core.gameState.playerX ? 'X' : 'O';
 // 1.0.24: первое появление напоминания — как прежде (MOVE_REMINDER_MS);
 // далее повторы каждые MOVE_REMINDER_REPEAT_MS, пока мой ход и статус
-// playing; смена хода (turnStartTime) сбрасывает цикл через lastReminderTurnLocal
+// playing; смена хода (turnStartTime) сбрасывает цикл
 if (core.gameState.currentTurn === myS && elapsed >= MOVE_REMINDER_MS) {
 const ts = core.gameState.turnStartTime;
 if (lastReminderTurnLocal !== ts) {
@@ -1356,18 +1346,26 @@ if (status === STATUS_PLAYING) {
 if (pauseBtn) { pauseBtn.style.display = ''; pauseBtn.textContent = '\u23F8\uFE0F Пауза'; }
 if (surrenderBtn) surrenderBtn.style.display = '';
 if (game.pauseRequestedBy) {
-if (game.pauseRequestedBy === user.uid) {
+// 1.0.25: рендер по сигнатуре (чей запрос), кнопки через data-action
+const mine = game.pauseRequestedBy === user.uid;
+const sig = mine ? 'mine' : 'opp';
+if (sig !== lastPauseReqSig) {
+lastPauseReqSig = sig;
+if (mine) {
 reqText.textContent = '\u23F8\uFE0F Запрос паузы отправлен. Ожидание решения соперника...';
-reqButtons.innerHTML = `<button class="secondary" onclick="cancelPauseRequest(this)">Отменить запрос</button>`;
+reqButtons.innerHTML = `<button class="secondary" data-action="cancel-request">Отменить запрос</button>`;
 } else {
 reqText.textContent = `\u23F8\uFE0F Игрок ${game.pauseRequestedByName || 'соперник'} предлагает поставить игру на паузу`;
-reqButtons.innerHTML = `<button onclick="acceptPause(this)">Согласен</button><button class="secondary" onclick="declinePause(this)">Отклонить</button>`;
+reqButtons.innerHTML = `<button data-action="accept">Согласен</button><button class="secondary" data-action="decline">Отклонить</button>`;
+}
 }
 reqBanner.classList.add('active');
+} else {
+lastPauseReqSig = '';
 }
 } else if (status === STATUS_PAUSED) {
 // 1.0.23: нижней кнопки «Вернуть паузу» больше нет — в паузе #pause-btn
-// скрыт полностью; отмена готовности живёт только в модалке паузы
+// скрыт полностью; управление готовностью только в модалке паузы
 if (pauseBtn) pauseBtn.style.display = 'none';
 if (surrenderBtn) surrenderBtn.style.display = 'none';
 disconnectBanner.classList.remove('active');
@@ -1381,6 +1379,7 @@ resumeBanner.classList.add('active');
 }
 if (online.endGameDuePauseExpiredIfOver()) return;
 const pauseRemaining = online.getPauseRemainingMs();
+// 1.0.25: посекундно обновляется ТОЛЬКО текст лимита — кнопки не трогаем
 pauseLimit.textContent = `До авто-отмены игры: ${formatTime(pauseRemaining)}`;
 if (pauseRemaining < online.getPauseWarnMs()) {
 pauseLimit.classList.add('warn');
@@ -1388,14 +1387,18 @@ pauseLimit.textContent += ' — меньше суток!';
 } else {
 pauseLimit.classList.remove('warn');
 }
-// 1.0.23: кнопки модалки меняются по нажатию: «Продолжить» после
-// нажатия заменяется на «Вернуть паузу» (и обратно); «Отменить игру» всегда
+// 1.0.25: кнопки меняются по нажатию через снапшот, но перерисовка
+// innerHTML только при смене сигнатуры — клики не теряются
+const sig = myFlag ? 'ready' : 'wait';
+if (sig !== lastPauseButtonsSig) {
+lastPauseButtonsSig = sig;
 if (myFlag) {
 pauseState.textContent = 'Вы готовы продолжить. Ожидание соперника... (кнопка «Вернуть паузу» в этом окне отменит готовность)';
-pauseButtons.innerHTML = `<button onclick="requestPause(this)">\u23F8\uFE0F Вернуть паузу</button><button class="danger" onclick="cancelPausedGame(this)">Отменить игру</button>`;
+pauseButtons.innerHTML = `<button data-action="unresume">\u23F8\uFE0F Вернуть паузу</button><button class="danger" data-action="cancel-pause">Отменить игру</button>`;
 } else {
 pauseState.textContent = 'Оба игрока должны нажать «Продолжить» для возобновления.';
-pauseButtons.innerHTML = `<button onclick="pressResume(this)">\u25B6\uFE0F Продолжить</button><button class="danger" onclick="cancelPausedGame(this)">Отменить игру</button>`;
+pauseButtons.innerHTML = `<button data-action="resume">\u25B6\uFE0F Продолжить</button><button class="danger" data-action="cancel-pause">Отменить игру</button>`;
+}
 }
 pauseBanner.classList.add('active');
 } else {
@@ -1404,6 +1407,37 @@ if (surrenderBtn) surrenderBtn.style.display = 'none';
 }
 core.refreshCanvasCursor();
 }
+// ---------- 1.0.25: делегирование кликов кнопок модалок пауз ----------
+// Один слушатель на контейнер переживает любые перерисовки innerHTML:
+// действие читается из data-action нажатой кнопки. Это устраняет класс
+// бага «клик потерялся», когда узел кнопки заменялся между нажатием и
+// отпусканием (раньше пауза могла зависать именно так).
+(function bindPauseDelegation() {
+const pauseBox = document.getElementById('pause-buttons');
+if (pauseBox && pauseBox.dataset.uiBound !== '1') {
+pauseBox.dataset.uiBound = '1';
+pauseBox.addEventListener('click', (e) => {
+const btn = e.target.closest ? e.target.closest('button[data-action]') : null;
+if (!btn || !pauseBox.contains(btn)) return;
+const action = btn.getAttribute('data-action');
+if (action === 'resume') window.pressResume(btn);
+else if (action === 'unresume') window.requestPause(btn);
+else if (action === 'cancel-pause') window.cancelPausedGame(btn);
+});
+}
+const reqBox = document.getElementById('pause-request-buttons');
+if (reqBox && reqBox.dataset.uiBound !== '1') {
+reqBox.dataset.uiBound = '1';
+reqBox.addEventListener('click', (e) => {
+const btn = e.target.closest ? e.target.closest('button[data-action]') : null;
+if (!btn || !reqBox.contains(btn)) return;
+const action = btn.getAttribute('data-action');
+if (action === 'accept') window.acceptPause(btn);
+else if (action === 'decline') window.declinePause(btn);
+else if (action === 'cancel-request') window.cancelPauseRequest(btn);
+});
+}
+})();
 // ---------- кнопка отмены хода ----------
 export function beginUndoCountdown() {
 const btn = document.getElementById('undo-btn');
@@ -1422,8 +1456,7 @@ btn.textContent = '\u21A9\uFE0F Отменить (—)';
 }
 return;
 }
-// 1.0.19(a): сброс «залипшего» disabled из бот-режима — онлайн-кнопка
-// всегда кликабельна, пока открыто окно отмены
+// 1.0.19(a): сброс «залипшего» disabled из бот-режима
 btn.disabled = false;
 const tick = () => {
 const info = online.getUndoInfo();
@@ -1444,10 +1477,7 @@ const btn = document.getElementById('undo-btn');
 if (btn) btn.style.display = 'none';
 syncDynamicRow();
 }
-// 1.0.22(a): ряд #controls-dynamic — зарезервированная зона (styles 1.0.28,
-// блок 41.43): display:flex держится ВСЕГДА, пустой ряд сохраняет
-// min-height, поэтому поле не растягивается на него и не прыгает
-// при появлении/скрытии кнопок Отмена/Пнуть/В лобби.
+// 1.0.22(a): ряд #controls-dynamic — зарезервированная зона (styles 1.0.28)
 function syncDynamicRow() {
 const row = document.getElementById('controls-dynamic');
 if (!row) return;
@@ -1501,6 +1531,8 @@ lastOppResumeFlag = false;
 lastNudgeUi = '';
 lastReminderTurnLocal = 0;
 nextReminderAt = 0; // 1.0.24: сброс цикла повторов напоминания
+lastPauseButtonsSig = ''; // 1.0.25: сброс сигнатур рендера модалок пауз
+lastPauseReqSig = '';
 document.getElementById('disconnect-banner').classList.remove('active');
 document.getElementById('update-banner').classList.remove('active');
 document.getElementById('pause-request-banner').classList.remove('active');
