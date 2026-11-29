@@ -16,14 +16,19 @@
 // сходил / игра завершена / ошибка соединения).
 // 1.0.8: ПАУЗА НЕ СЧИТАЕТСЯ ОТСУТСТВИЕМ: doResumeGame() освежает обе
 // метки playerXLastActivity/playerOLastActivity (документ activity +
-// локальный gameState) — без этого первый checkOpponentStatus() после
-// возобновления видел «отсутствие» равное длительности паузы и сразу
-// завершал игру endReason 'opponent_disconnected'; listenToGame() при
-// переходе в STATUS_PAUSED гасит nudge-пробник (clearNudgeProbe) и
-// forcedDisconnect, чтобы досрочные пробники не выстреливали после
-// возобновления. Останов heartbeats на паузе в updateMyActivity()
-// сохранён (активность = присутствие в игре); отмена по лимиту 72 ч
-// (pause_expired) работает как прежде.
+// локальный gameState); listenToGame() при переходе в STATUS_PAUSED
+// гасит nudge-пробник (clearNudgeProbe) и forcedDisconnect.
+// 1.0.9: doResumeGame() ЧЕРЕЗ runTransaction с условием (status paused
+// И оба флага готовности): возобновление идемпотентно и защищено от
+// гонки двух клиентов (второй получает NOT_PAUSED и молча выходит);
+// сетевой отказ больше не тихий — видимая плашка ui.showTopNotification
+// + автоповтор через 3 с (scheduleResumeRetry), чтобы пауза не могла
+// «зависнуть» без объяснения причины.
+// Расчёт turnStartTime/pausedTotalMs — из СВЕЖИХ g.* внутри транзакции
+// (принятый хотфикс: в ранней 1.0.9 считалось из устаревшего currentGame).
+// 1.0.10: версионный bump принятого хотфикса fresh-g: поведение
+// идентично принятой базе 1.0.9+hotfix, MODULE_VERSION приведён в
+// соответствие с фактическим составом модуля (DEV_RULES п.1).
 // ============================================================
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
 import {
@@ -56,7 +61,7 @@ import * as core from './xo5-core.js';
 import * as ui from './xo5-ui.js';
 import * as bot from './xo5-bot.js';
 // ---------- Версия модуля и регистрация в реестре ----------
-export const MODULE_VERSION = '1.0.8';
+export const MODULE_VERSION = '1.0.10';
 if (typeof window !== 'undefined') {
 window.XO5_VERSIONS = window.XO5_VERSIONS || {};
 window.XO5_VERSIONS.online = MODULE_VERSION;
@@ -200,6 +205,7 @@ let nudgeProbeTimer = null;
 let lastNudgeSeenAt = 0;
 let lastPongedAt = 0;
 let rebuildInProgress = false;
+let resumeRetryTimer = null; // 1.0.9: автоповтор возобновления после сетевого отказа
 export function getCurrentUser() { return currentUser; }
 export function getCurrentGame() { return currentGame; }
 export function getMyCreatedGameId() { return myCreatedGameId; }
@@ -1326,9 +1332,7 @@ const myS = currentUser.uid === game.playerX ? 'X' : 'O';
 const oppFlag = myS === 'X' ? !!game.pauseResumeO : !!game.pauseResumeX;
 if (oppFlag && !ui.getLastOppResumeFlag()) ui.playBellSound();
 ui.setLastOppResumeFlag(oppFlag);
-// 1.0.8: nudge-пробник и форс-дисконнект не переносятся через паузу:
-// пробник, зависший до паузы, иначе мог выстрелить forceReconnectMode
-// уже после возобновления и дать ложное завершение по дисконнекту.
+// 1.0.8: nudge-пробник и форс-дисконнект не переносятся через паузу
 clearNudgeProbe();
 forcedDisconnect = false;
 } else {
@@ -1710,24 +1714,36 @@ await updateDoc(doc(db, 'games', currentGame.id), { [myS === 'X' ? 'pauseResumeX
 } catch (e) { console.warn('Не удалось отметить готовность к продолжению:', e); }
 finally { ui.setBusy(btn, false); }
 };
+// 1.0.9: возобновление ЧЕРЕЗ ТРАНЗАКЦИЮ с условием (paused + оба флага):
+// идемпотентно и защищено от гонки двух клиентов; сетевой отказ виден
+// игроку (плашка) и повторяется через 3 с, пока условия выполняются.
+// 1.0.10 (принятый хотфикс fresh-g): расчёт turnStartTime/pausedTotalMs —
+// из СВЕЖИХ g.* внутри транзакции (в ранней 1.0.9 считалось из
+// устаревшего currentGame, что при гонке снапшотов давало неверную
+// разморозку хода). Поведение идентично принятой базе 1.0.9+hotfix.
 async function doResumeGame(now) {
-const frozen = currentGame.turnRemainingFrozen != null ? currentGame.turnRemainingFrozen : TURN_AUTO_END_TIME;
-const newTurnStart = now - (TURN_AUTO_END_TIME - frozen);
-const newPausedTotal = (currentGame.pausedTotalMs || 0) + (now - (currentGame.pausedAt || now));
+const gameId = currentGame && currentGame.id;
+if (!gameId) return;
 try {
-await updateDoc(doc(db, 'games', currentGame.id), {
+await runTransaction(db, async (tx) => {
+const snap = await tx.get(doc(db, 'games', gameId));
+if (!snap.exists()) throw new Error('GAME_NOT_FOUND');
+const g = snap.data();
+if (g.status !== STATUS_PAUSED) throw new Error('NOT_PAUSED');
+if (!g.pauseResumeX || !g.pauseResumeO) throw new Error('NOT_BOTH_READY');
+const frozen = g.turnRemainingFrozen != null ? g.turnRemainingFrozen : TURN_AUTO_END_TIME;
+const newTurnStart = now - (TURN_AUTO_END_TIME - frozen);
+const newPausedTotal = (g.pausedTotalMs || 0) + (now - (g.pausedAt || now));
+tx.update(doc(db, 'games', gameId), {
 status: STATUS_PLAYING, turnStartTime: newTurnStart, pausedTotalMs: newPausedTotal,
 pausedAt: null, turnRemainingFrozen: null, pauseResumeX: false, pauseResumeO: false
 });
-upsertCatalogFromGame(currentGame.id, { ...currentGame, status: STATUS_PLAYING, pausedAt: null });
-// 1.0.8: пауза не считается отсутствием. Без освежения меток первый же
-// checkOpponentStatus() после возобновления увидел бы oppAct «до паузы»
-// (heartbeats остановлены в updateMyActivity при STATUS_PAUSED),
-// посчитал since = вся длительность паузы и мгновенно завершил бы игру
-// с endReason 'opponent_disconnected'. Обновляем обе метки в документе
-// activity и в локальном gameState — точка статуса сразу зелёная.
+});
+upsertCatalogFromGame(gameId, { ...currentGame, status: STATUS_PLAYING, pausedAt: null });
+// 1.0.8: пауза не считается отсутствием — освежаем обе метки активности,
+// чтобы checkOpponentStatus не увидел «отсутствие» длиной с паузу
 try {
-await setDoc(activityRef(currentGame.id), {
+await setDoc(activityRef(gameId), {
 playerXLastActivity: now,
 playerOLastActivity: now
 }, { merge: true });
@@ -1736,7 +1752,26 @@ console.warn('Не удалось освежить активность при �
 }
 core.gameState.playerXLastActivity = now;
 core.gameState.playerOLastActivity = now;
-} catch (e) { console.warn('Не удалось возобновить игру:', e); }
+} catch (e) {
+const reason = e && e.message ? e.message : String(e);
+console.warn('Не удалось возобновить игру:', reason);
+// 1.0.9: NOT_PAUSED / NOT_BOTH_READY / GAME_NOT_FOUND — гонка или
+// флаги ещё не готовы: молча (снапшот повторит попытку);
+// остальное (сеть/права) — видимая плашка + автоповтор через 3 с
+if (reason !== 'NOT_PAUSED' && reason !== 'NOT_BOTH_READY' && reason !== 'GAME_NOT_FOUND') {
+ui.showTopNotification('\u26A0\uFE0F Не удалось возобновить игру. Повторяем попытку...', false);
+scheduleResumeRetry();
+}
+}
+}
+// 1.0.9: автоповтор возобновления после сетевого отказа транзакции
+function scheduleResumeRetry() {
+if (resumeRetryTimer) return;
+resumeRetryTimer = setTimeout(() => {
+resumeRetryTimer = null;
+const g = currentGame;
+if (g && g.status === STATUS_PAUSED && g.pauseResumeX && g.pauseResumeO) doResumeGame(Date.now());
+}, 3000);
 }
 window.cancelPausedGame = async function(btn) {
 if (!currentGame || !currentGame.id || currentGame.status !== STATUS_PAUSED) return;
@@ -1983,6 +2018,8 @@ stopCreatorHeartbeat();
 if (activityListener) { try { activityListener(); } catch (e) {} activityListener = null; }
 expireUndoWindow();
 clearNudgeProbe();
+// 1.0.9: гасим запланированный автоповтор возобновления
+if (resumeRetryTimer) { clearTimeout(resumeRetryTimer); resumeRetryTimer = null; }
 undoUsedThisCycle = false;
 optimisticMove = null;
 moveInFlightPromise = null;
