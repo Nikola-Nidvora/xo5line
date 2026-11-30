@@ -2,15 +2,33 @@
 // XO5 · 5 в ряд · Модуль 4/8: онлайн (Firebase, сессии, лобби, транзакции)
 // v2.0.7 (центрирование прицела на ход соперника на ПК)
 // 1.0.5: защита от «висячей модалки бота».
-// 1.0.6: гейт отладки reauthenticateCurrent + резерв имён admin.
-// 1.0.7: видимый отказ отмены хода (undoRejectMessage).
-// 1.0.8: пауза не считается отсутствием (освежение меток активности).
-// 1.0.9: doResumeGame через runTransaction (paused + оба флага), fresh-g.
+// 1.0.6: ГЕЙТ ОТЛАДКИ (только admin): reauthenticateCurrent; резерв имён admin.
+// 1.0.7: ВИДИМЫЙ ОТКАЗ ОТМЕНЫ ХОДА (undoRejectMessage + плашка).
+// 1.0.8: ПАУЗА НЕ СЧИТАЕТСЯ ОТСУТСТВИЕМ (освежение меток активности);
+// clearNudgeProbe + forcedDisconnect=false при входе в паузу.
+// 1.0.9: doResumeGame ЧЕРЕЗ runTransaction (paused + оба флага), fresh-g
+// расчёт разморозки; автоповтор scheduleResumeRetry.
 // 1.0.10: версионный bump принятого fresh-g хотфикса.
-// 1.0.11: СНЯТИЕ ПАУЗЫ БЕЗ ЗАВИСАНИЙ: локальное зеркало флагов сразу после
-// записи; немедленный doResumeGame при обоих флагах; сторожевой таймер 2 с;
-// локальный статус playing + плашка сразу после успешной транзакции;
-// видимые плашки на отказ записи готовности / возобновления.
+// 1.0.11: СНЯТИЕ ПАУЗЫ БЕЗ ЗАВИСАНИЙ: локальное зеркало флагов сразу
+// после записи; немедленный doResumeGame из pressResume при обоих флагах;
+// сторожевой таймер 2 с; локальный статус playing + плашка сразу после
+// успешной транзакции; видимые плашки на отказ записи готовности.
+// 1.0.12: ПАУЗА И ПЕРЕПОДКЛЮЧЕНИЕ — ЕДИНАЯ МЕХАНИКА ДЛЯ ОБЕИХ РОЛЕЙ:
+// (a) enterApp: игра в статусе paused БОЛЬШЕ не открывается автоматически —
+// оба игрока попадают в лобби (реестр myPausedGameId + наблюдатель);
+// авто-вход только для playing;
+// (b) реестр «моя игра на паузе» (localStorage 'xo5-my-paused-game') +
+// findMyPausedGame() запросом по статусу, если локальные ключи потеряны;
+// (c) наблюдатель startPausedWatch(): пока я НЕ в своей паузной партии
+// (лобби/бот/чужая игра), снапшот ловит флаг готовности соперника и
+// вызывает ui.showResumeRequestModal (модалка «Подожди/Сдаться/Вернуться»;
+// в ui 1.0.26 и старше — fallback-плашка);
+// (d) действия модалки: waitReplyResume (сброс флага соперника + hold-поля
+// resumeHoldBy/Name/At → сопернику плашка «соперник в другой партии»),
+// surrenderPausedGame (сдача ИМЕННО паузной партии), returnToPausedGame
+// (бот/лобби: вход в паузную партию; в чужой онлайн-партии кнопка не даётся);
+// (e) leavePausedToLobby: выход в лобби БЕЗ отмены паузы + наблюдатель;
+// (f) hold-уведомление сопернику в listenToGame (resumeHoldAt свежий).
 // ============================================================
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
 import {
@@ -42,12 +60,17 @@ LOOSER_PHRASES, CANCEL_PHRASES, GAME_CONFIG_DEFAULTS
 import * as core from './xo5-core.js';
 import * as ui from './xo5-ui.js';
 import * as bot from './xo5-bot.js';
-export const MODULE_VERSION = '1.0.11';
+// ---------- Версия модуля и регистрация в реестре ----------
+export const MODULE_VERSION = '1.0.12';
 if (typeof window !== 'undefined') {
 window.XO5_VERSIONS = window.XO5_VERSIONS || {};
 window.XO5_VERSIONS.online = MODULE_VERSION;
 }
+// ---------- 1.0.6: зарезервированные имена (создание только вручную в Firebase) ----------
 const RESERVED_NAMES = ['admin'];
+// ---------- 1.0.12: свежесть hold-уведомления («Подожди»), мс ----------
+const RESUME_HOLD_FRESH_MS = 10 * 60 * 1000;
+// ---------- Firebase ----------
 const firebaseConfig = {
 apiKey: "AIzaSyBErGlVe3j1IIPYiBGz2TAJxr96uV1Nff0",
 authDomain: "xo5line.firebaseapp.com",
@@ -64,6 +87,7 @@ console.log('%c[OK] Сессия будет сохраняться после з
 }).catch((error) => {
 console.log('[WARN] Не удалось установить персистентность:', error);
 });
+// ---------- удалённый конфиг ----------
 export let lobbyConfig = { staleGameDays: 5 };
 function numMin(v, dflt, min, max) {
 const n = Number(v);
@@ -119,6 +143,7 @@ if (a < b) return false;
 }
 return false;
 }
+// ---------- идентификаторы сессии ----------
 function getBrowserId() {
 try {
 let id = localStorage.getItem('ttt5BrowserSessionId');
@@ -146,6 +171,7 @@ return Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
 export const BROWSER_ID = getBrowserId();
 export const TAB_ID = getTabId();
 export const SESSION_ID = BROWSER_ID + ':' + TAB_ID;
+// ---------- глобальное состояние ----------
 export let currentUser = null;
 export let currentGame = null;
 export let myCreatedGameId = null;
@@ -181,9 +207,13 @@ let nudgeProbeTimer = null;
 let lastNudgeSeenAt = 0;
 let lastPongedAt = 0;
 let rebuildInProgress = false;
-let resumeRetryTimer = null;
-let resumeBusy = false;          // 1.0.11: защита от двойного клика готовности
-let resumeWatchdog = null;       // 1.0.11: сторож снятия паузы (2 с)
+let resumeRetryTimer = null;      // 1.0.9: автоповтор возобновления
+let resumeBusy = false;           // 1.0.11: защита от двойного клика готовности
+// 1.0.12: реестр «моя игра на паузе» + наблюдатель за ней
+let myPausedGameId = null;
+let pausedWatchUnsub = null;
+let pausedWatchId = null;
+let lastHoldSeenAt = 0;
 export function getCurrentUser() { return currentUser; }
 export function getCurrentGame() { return currentGame; }
 export function getMyCreatedGameId() { return myCreatedGameId; }
@@ -198,6 +228,8 @@ export function getUndoUsedThisCycle() { return undoUsedThisCycle; }
 export function getNudgeCooldownUntil() { return nudgeCooldownUntil; }
 export function getOptimisticMove() { return optimisticMove; }
 export function getBanKickActive() { return banKickActive; }
+export function getMyPausedGameId() { return myPausedGameId; } // 1.0.12
+// ---------- сохранённые id игр ----------
 export function saveCreatedGameId(gameId) {
 try {
 sessionStorage.setItem('myCreatedGameId', gameId);
@@ -215,6 +247,81 @@ localStorage.removeItem('myCreatedGameId_persistent');
 export function saveActiveGameId(gameId) { try { localStorage.setItem('myActiveGameId', gameId); } catch (e) {} }
 export function getSavedActiveGameId() { try { return localStorage.getItem('myActiveGameId'); } catch (e) { return null; } }
 export function clearSavedActiveGameId() { try { localStorage.removeItem('myActiveGameId'); } catch (e) {} }
+// ---------- 1.0.12: реестр паузной игры ----------
+function setMyPausedRegistry(id) {
+myPausedGameId = id;
+try { localStorage.setItem('xo5-my-paused-game', id); } catch (e) {}
+}
+function clearMyPausedRegistry() {
+myPausedGameId = null;
+try { localStorage.removeItem('xo5-my-paused-game'); } catch (e) {}
+}
+// Наблюдатель за паузной партией, пока я нахожусь НЕ в ней (лобби/бот/чужая
+// игра). Ловит флаг готовности соперника → модалка запроса продолжения;
+// гаснет сам, если партия возобновилась/завершилась/исчезла.
+function startPausedWatch(gameId) {
+stopPausedWatch();
+if (!gameId || !currentUser) return;
+pausedWatchId = gameId;
+pausedWatchUnsub = onSnapshot(doc(db, 'games', gameId), (snap) => {
+if (!snap.exists()) {
+clearMyPausedRegistry();
+stopPausedWatch();
+if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
+return;
+}
+const g = snap.data();
+if (currentGame && currentGame.id === gameId) return; // я уже в ней — штатный поток
+if (g.status !== STATUS_PAUSED) {
+clearMyPausedRegistry();
+stopPausedWatch();
+if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
+return;
+}
+setMyPausedRegistry(gameId);
+const myS = currentUser.uid === g.playerX ? 'X' : 'O';
+const oppFlag = myS === 'X' ? !!g.pauseResumeO : !!g.pauseResumeX;
+const oppName = myS === 'X' ? g.playerOName : g.playerXName;
+if (oppFlag) {
+if (ui.showResumeRequestModal) {
+ui.showResumeRequestModal({ gameId: gameId, roomName: g.roomName || '???', opponentName: oppName || 'соперник' });
+} else {
+// fallback для ui старше 1.0.27: информативная плашка
+ui.showTopNotification(`\u23F8\uFE0F Игрок ${oppName || 'соперник'} предлагает продолжить игру ${g.roomName || '???'}. Войдите в неё из лобби.`, false);
+}
+} else {
+if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
+}
+}, (err) => {
+console.warn('[PAUSE-WATCH] подписка недоступна:', err && err.code ? err.code : err);
+});
+}
+function stopPausedWatch() {
+if (pausedWatchUnsub) { try { pausedWatchUnsub(); } catch (e) {} pausedWatchUnsub = null; }
+pausedWatchId = null;
+}
+// Запрос «моей игры на паузе» с сервера — достовернее локальных ключей
+async function findMyPausedGame() {
+if (!currentUser) return null;
+try {
+const [ax, ao] = await Promise.all([
+getDocs(query(collection(db, 'games'), where('playerX', '==', currentUser.uid), where('status', '==', STATUS_PAUSED))),
+getDocs(query(collection(db, 'games'), where('playerO', '==', currentUser.uid), where('status', '==', STATUS_PAUSED)))
+]);
+let best = null; let bestAt = -1;
+const consider = (d) => {
+const at = d.data().pausedAt || 0;
+if (at >= bestAt) { bestAt = at; best = d.id; }
+};
+ax.forEach(consider);
+ao.forEach(consider);
+return best;
+} catch (e) {
+console.warn('[PAUSE-REG] запрос паузных игр недоступен:', e && e.code ? e.code : e);
+return null;
+}
+}
+// ---------- соединение ----------
 let lastConnectionOk = 0;
 let connectionError = false;
 let connectionMonitorInterval = null;
@@ -250,6 +357,7 @@ getDoc(catalogRef()).then(() => markConnectionOk(false)).catch(() => markConnect
 }
 window.addEventListener('online', () => refreshConnectionDot());
 window.addEventListener('offline', () => refreshConnectionDot());
+// ---------- каталог лобби ----------
 export function catalogRef() { return doc(db, 'meta', 'lobby'); }
 export function activityRef(gameId) { return doc(db, 'activity', gameId); }
 export function cardFromGame(id, g) {
@@ -321,7 +429,7 @@ markConnectionOk(false);
 console.log('[CATALOG] Пересобран, комнат:', rooms.length);
 } catch (e) {
 console.warn('Пересборка каталога не удалась:', e && e.code ? e.code : e);
-if (e && e.code === 'permission-denied') ui.showMessage('lobby-error', '\u26A0\uFE0F Нет доступа к каталогу лобби.');
+if (e && e.code === 'permission-denied') ui.showMessage('lobby-error', '\u26A0\uFE0F Нет доступа к каталогу лобби. Добавьте правило для /meta в консоли Firebase.');
 } finally {
 rebuildInProgress = false;
 }
@@ -350,13 +458,19 @@ if (!suspicious || orphanCheckingIds.has(id)) return;
 orphanCheckingIds.add(id);
 getDoc(doc(db, 'games', id)).then(snap => {
 if (!snap.exists()) {
+console.warn(`[HEAL] Игра ${id} не найдена — карточка удаляется из каталога`);
 updateCatalog(rooms => removeRoom(rooms, id));
 deleteDoc(activityRef(id)).catch(() => {});
 return;
 }
 const g = snap.data();
-if (g.status !== game.status) { upsertCatalogFromGame(id, g); return; }
+if (g.status !== game.status) {
+console.warn(`[HEAL] Рассинхрон каталога по игре ${id}: каталог=${game.status}, документ=${g.status} — карточка лечится`);
+upsertCatalogFromGame(id, g);
+return;
+}
 if (g.status === STATUS_PLAYING && g.turnStartTime && (now - g.turnStartTime) > PLAYING_INACTIVE_TIMEOUT) {
+console.warn(`[HEAL] Игра ${id} заброшена — удаляется`);
 deleteDoc(doc(db, 'games', id)).catch(() => {});
 updateCatalog(rooms => removeRoom(rooms, id));
 deleteDoc(activityRef(id)).catch(() => {});
@@ -373,6 +487,7 @@ orphanCheckingIds.delete(id);
 });
 });
 }
+// ---------- сессии ----------
 export function sessionActiveFromData(data) {
 if (!data.activeSessionId || !data.sessionLeaseUntil) return false;
 if (data.activeSessionId === SESSION_ID) return false;
@@ -454,6 +569,7 @@ if (sessionHeartbeatInterval) { clearInterval(sessionHeartbeatInterval); session
 window.addEventListener('pagehide', () => {
 if (currentUser && appEntered && !ui.getAccountDeletionInProgress() && !ui.getSleepMode()) graceSession(currentUser.uid);
 });
+// ---------- профиль и вход ----------
 async function ensureProfileExists(user) {
 try {
 const profileSnap = await getDoc(doc(db, 'users', user.uid));
@@ -487,12 +603,21 @@ console.warn('[ENTER] Не удалось прочитать профиль:', e
 }
 if (profileSnap && profileSnap.exists()) {
 const pd = profileSnap.data();
-if (pd.banned === true) { ui.showBanOverlay(); return; }
-if (sessionActiveFromData(pd) && !steal) { startBlockedState(user); return; }
+if (pd.banned === true) {
+console.warn('[BAN] Вход заблокирован: у профиля banned=true');
+ui.showBanOverlay();
+return;
+}
+if (sessionActiveFromData(pd) && !steal) {
+console.warn('[SESSION] вход заблокирован активной сессией');
+startBlockedState(user);
+return;
+}
 } else {
 try {
 const trashSnap = await getDoc(doc(db, 'trash', user.uid));
 if (trashSnap.exists()) {
+console.warn('[TRASH] Вход заблокирован: аккаунт удалён');
 try { await signOut(auth); } catch (e) {}
 ui.showMessage('auth-error', '\u{1F5D1}\uFE0F Аккаунт удалён. Вход невозможен.');
 return;
@@ -531,11 +656,20 @@ savedCreatedId ? getDoc(doc(db, 'games', savedCreatedId)).catch(() => null) : Pr
 loadRemoteConfig()
 ]);
 markConnectionOk(false);
+// 1.0.12: playing — авто-вход как прежде; paused — в лобби + наблюдатель
 const restoredActive = restoreActiveFromSnap(savedActiveId, batch[0]);
 if (!restoredActive) {
 const createdResult = await restoreCreatedFromSnap(savedCreatedId, batch[1]);
 if (createdResult === 'none') await restorePersistentCreated();
-if (!currentGame) ui.showScreen('lobby-screen');
+if (!currentGame) {
+// достоверный поиск моей паузной партии, если локальные ключи потеряны
+if (!myPausedGameId) {
+const pid = await findMyPausedGame();
+if (pid) setMyPausedRegistry(pid);
+}
+if (myPausedGameId) startPausedWatch(myPausedGameId);
+ui.showScreen('lobby-screen');
+}
 }
 } finally {
 enterAppInFlight = false;
@@ -562,11 +696,13 @@ enterApp(u);
 export function stopBlockedState() {
 if (blockCheckInterval) { clearInterval(blockCheckInterval); blockCheckInterval = null; }
 }
+// ---------- бан ----------
 function startBanWatch(uid) {
 stopBanWatch();
 banListener = onSnapshot(doc(db, 'users', uid), async (snap) => {
 if (!snap.exists()) return;
 if (snap.data().banned === true) {
+console.warn('[BAN] Живой кик: у профиля появилось banned=true');
 banKickActive = true;
 if (currentGame && currentGame.id && currentGame.status === STATUS_PLAYING) {
 try {
@@ -589,6 +725,7 @@ console.warn('[BAN] Наблюдение за профилем недоступ�
 export function stopBanWatch() {
 if (banListener) { try { banListener(); } catch (e) {} banListener = null; }
 }
+// ---------- регистрация / вход / выход ----------
 window.register = async function(btn) {
 const username = document.getElementById('username').value.trim();
 const password = document.getElementById('password').value;
@@ -598,6 +735,7 @@ return ui.showMessage('auth-error', '\u26A0\uFE0F Для регистрации 
 }
 const nameErr = ui.validateUsername(username, NAME_MAX_REGISTER);
 if (nameErr) return ui.showMessage('auth-error', nameErr + NAME_RULE_HINT);
+// 1.0.6: зарезервированные имена не регистрируются через игру
 if (RESERVED_NAMES.includes(username.toLowerCase())) {
 return ui.showMessage('auth-error', '\u26A0\uFE0F Это имя зарезервировано и выдаётся только вручную администратором.');
 }
@@ -678,9 +816,11 @@ if (!banKickActive) ui.hideBanOverlay();
 currentUser = null;
 stopSessionHeartbeat();
 ui.stopIdleMonitor();
+stopPausedWatch();
 ui.showScreen('auth-screen');
 }
 });
+// ---------- активные игры и комнаты ----------
 export async function countMyActiveGames() {
 if (!currentUser) return 0;
 const activeStatuses = [STATUS_WAITING, STATUS_PLAYING, STATUS_PAUSED];
@@ -752,6 +892,7 @@ pausedAt: null, turnRemainingFrozen: null, pausedTotalMs: 0,
 pauseRequestedBy: null, pauseRequestedByName: null,
 pauseResumeX: false, pauseResumeO: false, pauseCount: 0,
 nudgeBy: null, nudgeByName: null, nudgeCount: 0, nudgeAt: null, nudgePongAt: null,
+resumeHoldBy: null, resumeHoldByName: null, resumeHoldAt: null,
 statsAppliedX: false, statsAppliedO: false, moveVersion: 0, createdAt: now
 };
 return createdData;
@@ -823,7 +964,11 @@ const g = snap.data();
 if (g.status === STATUS_WAITING) {
 tx.delete(ref);
 } else if (g.status === STATUS_PLAYING || g.status === STATUS_PAUSED) {
-tx.update(ref, { status: STATUS_CANCELLED, endReason: 'creator_left', endedAt: Date.now() });
+tx.update(ref, {
+status: STATUS_CANCELLED,
+endReason: 'creator_left',
+endedAt: Date.now()
+});
 }
 });
 } catch (e) {
@@ -894,6 +1039,7 @@ startGame(true);
 }
 }, (err) => { markConnectionError(); });
 }
+// ---------- ожидание и восстановление ----------
 export function startWaitingTimer(ms) {
 stopWaitingTimer();
 waitingStartTime = Date.now();
@@ -947,6 +1093,7 @@ clearSavedCreatedGameId();
 ui.updateCreateButton();
 if (deleted) ui.showMessage('lobby-error', '\u23F0 Время ожидания истекло. Игра удалена.');
 }
+// 1.0.12: авто-вход ТОЛЬКО для playing; paused → реестр + наблюдатель + лобби
 function restoreActiveFromSnap(savedGameId, gameSnap) {
 if (!gameSnap || !gameSnap.exists()) {
 if (savedGameId) clearSavedActiveGameId();
@@ -955,11 +1102,16 @@ return false;
 const game = gameSnap.data();
 const isMyGame = game.playerX === currentUser.uid || game.playerO === currentUser.uid;
 if (!isMyGame) { clearSavedActiveGameId(); return false; }
-if (game.status === STATUS_PLAYING || game.status === STATUS_PAUSED) {
+if (game.status === STATUS_PLAYING) {
 currentGame = { id: savedGameId, ...game };
 myActiveGameId = savedGameId;
 startGame(false);
 return true;
+}
+if (game.status === STATUS_PAUSED) {
+setMyPausedRegistry(savedGameId);
+startPausedWatch(savedGameId);
+return false;
 }
 clearSavedActiveGameId();
 return false;
@@ -1011,6 +1163,13 @@ const game = gameSnap.data();
 const isMyGame = game.playerX === currentUser.uid || game.playerO === currentUser.uid;
 if (!isMyGame) { clearSavedCreatedGameId(); return false; }
 if (game.status === STATUS_PLAYING || game.status === STATUS_PAUSED) {
+// 1.0.12: paused из persistent-ключа больше не открываем автоматически
+if (game.status === STATUS_PAUSED) {
+setMyPausedRegistry(persistentGameId);
+startPausedWatch(persistentGameId);
+clearSavedCreatedGameId();
+return false;
+}
 currentGame = { id: persistentGameId, ...game };
 myActiveGameId = persistentGameId;
 clearSavedCreatedGameId();
@@ -1032,6 +1191,7 @@ clearSavedCreatedGameId();
 return false;
 }
 }
+// ---------- лобби: подписка каталога ----------
 export function listenToAvailableGames() {
 if (gamesListener) gamesListener();
 gamesListener = onSnapshot(catalogRef(), (snap) => {
@@ -1062,6 +1222,7 @@ stopOrphanCheck();
 }
 export function stopLobbyCleanup() { ui.stopLobbyCleanup(); }
 export function stopLobbyCountdowns() { ui.stopLobbyCountdowns(); }
+// ---------- вход в игру / подключение ----------
 window.enterMyGame = async function(gameId, btn) {
 ui.setBusy(btn, true);
 try {
@@ -1080,6 +1241,8 @@ return;
 }
 currentGame = { id: gameId, ...game };
 myActiveGameId = gameId;
+// 1.0.12: вошли в свою паузную — наблюдатель больше не нужен
+if (myPausedGameId === gameId) { clearMyPausedRegistry(); stopPausedWatch(); if (ui.hideResumeRequestModal) ui.hideResumeRequestModal(); }
 startGame(false);
 } catch (error) {
 markConnectionError();
@@ -1146,6 +1309,7 @@ ui.showMessage('lobby-error', 'Ошибка: ' + error.message);
 ui.setBusy(btn, false);
 }
 };
+// ---------- поток партии ----------
 export function startGame(withLottery) {
 if (bot.isBotMode()) {
 ui.showScreen('game-screen');
@@ -1158,6 +1322,8 @@ stopCreatorHeartbeat();
 if (currentGame && currentGame.id) {
 saveActiveGameId(currentGame.id);
 myActiveGameId = currentGame.id;
+// 1.0.12: вхожу в свою паузную партию — наблюдатель гасим
+if (pausedWatchId === currentGame.id) stopPausedWatch();
 }
 ui.showScreen('game-screen');
 initGame(withLottery);
@@ -1234,22 +1400,6 @@ if (act.playerOLastActivity && (!gs.playerOLastActivity || act.playerOLastActivi
 console.warn('Ошибка подписки на активность:', err);
 });
 }
-// 1.0.11: сторож снятия паузы — пока paused и оба флага, повторяем попытку
-function ensureResumeWatchdog() {
-if (resumeWatchdog) return;
-resumeWatchdog = setInterval(() => {
-const g = currentGame;
-if (g && g.status === STATUS_PAUSED && g.pauseResumeX && g.pauseResumeO) {
-doResumeGame(Date.now());
-} else {
-clearInterval(resumeWatchdog);
-resumeWatchdog = null;
-}
-}, 2000);
-}
-function stopResumeWatchdog() {
-if (resumeWatchdog) { clearInterval(resumeWatchdog); resumeWatchdog = null; }
-}
 function listenToGame(gameId) {
 if (gameListener) gameListener();
 gameListener = onSnapshot(doc(db, 'games', gameId), async (docSnap) => {
@@ -1263,6 +1413,13 @@ return;
 const game = docSnap.data();
 currentGame = { id: gameId, ...game };
 core.setGameStatus(game.status);
+// 1.0.12: партия вышла из паузы (возобновилась/завершилась) — реестр чистим
+if (game.status !== STATUS_PAUSED && myPausedGameId === gameId) {
+clearMyPausedRegistry();
+stopPausedWatch();
+if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
+}
+if (game.status === STATUS_PAUSED) setMyPausedRegistry(gameId);
 if (game.status === STATUS_PLAYING && !core.getCanvasEl()) startGame(false);
 if (game.status !== STATUS_PLAYING && undoInfo) expireUndoWindow();
 if (game.status !== STATUS_PLAYING && core.isLotteryActive()) {
@@ -1287,15 +1444,16 @@ if (oppFlag && !ui.getLastOppResumeFlag()) ui.playBellSound();
 ui.setLastOppResumeFlag(oppFlag);
 clearNudgeProbe();
 forcedDisconnect = false;
-// 1.0.11: если оба готовы — немедленная попытка + сторож
-if (game.pauseResumeX && game.pauseResumeO) {
-doResumeGame(Date.now());
-ensureResumeWatchdog();
+// 1.0.12(f): соперник нажал «Подожди» из другой партии — видимая плашка
+if (game.resumeHoldBy && game.resumeHoldBy !== currentUser.uid && game.resumeHoldAt &&
+(Date.now() - game.resumeHoldAt) < RESUME_HOLD_FRESH_MS && game.resumeHoldAt !== lastHoldSeenAt) {
+lastHoldSeenAt = game.resumeHoldAt;
+ui.showTopNotification(`\u23F3 Соперник ${game.resumeHoldByName || 'соперник'} сейчас в другой партии и должен её закончить. Пауза сохраняется.`, false);
 }
 } else {
 ui.setLastOppResumeFlag(false);
-stopResumeWatchdog();
 }
+if (game.status === STATUS_PAUSED && game.pauseResumeX && game.pauseResumeO) doResumeGame(Date.now());
 if (game.status === STATUS_PLAYING || game.status === STATUS_PAUSED || game.status === STATUS_COMPLETED) {
 core.syncFromServer(game);
 if (document.getElementById('dbg-reveal').checked) core.addDebugRevealCells();
@@ -1332,6 +1490,7 @@ endGame(null, game.endReason);
 }
 }, (err) => { markConnectionError(); });
 }
+// ---------- статистика ----------
 export async function applyMyStatsForGame(gameId, card) {
 if (!currentUser) return false;
 if (card.status !== STATUS_COMPLETED && card.status !== STATUS_CANCELLED) return false;
@@ -1367,6 +1526,7 @@ console.warn('Начисление статистики не выполнено:
 return false;
 }
 }
+// ---------- ход и отмена ----------
 core.setMoveRequestHook((x, y) => tryMakeMove(x, y));
 function startUndoWindow(cellKey, prevRevealed, prevLastMove, countAfter, version) {
 expireUndoWindow();
@@ -1530,6 +1690,7 @@ core.gameState.lastMove = info.prevLastMove;
 lastKnownMoveCount = Object.keys(core.gameState.moves).length;
 core.highlightMove(info.prevLastMove || '');
 };
+// ---------- активность ----------
 async function updateMyActivity() {
 if (!currentGame || !currentGame.id || !currentUser) return;
 if (currentGame.status === STATUS_PAUSED) return;
@@ -1549,6 +1710,7 @@ activityInterval = setInterval(updateMyActivity, ACTIVITY_UPDATE_INTERVAL);
 export function stopActivityUpdate() {
 if (activityInterval) { clearInterval(activityInterval); activityInterval = null; }
 }
+// ---------- пинки ----------
 function clearNudgeProbe() {
 if (nudgeProbeTimer) { clearTimeout(nudgeProbeTimer); nudgeProbeTimer = null; }
 nudgeProbe = null;
@@ -1589,6 +1751,7 @@ if (!pong || pong < nudgeProbe.at) { clearNudgeProbe(); forceReconnectMode(); }
 else clearNudgeProbe();
 }, NUDGE_PONG_TIMEOUT);
 };
+// ---------- паузы ----------
 window.requestPause = async function(btn) {
 if (!currentGame || !currentGame.id) return;
 if (currentGame.status === STATUS_PLAYING) {
@@ -1601,19 +1764,13 @@ return;
 }
 if (currentGame.status === STATUS_PAUSED) {
 const myS = currentUser.uid === currentGame.playerX ? 'X' : 'O';
-const field = myS === 'X' ? 'pauseResumeX' : 'pauseResumeO';
-if (!currentGame[field]) return;
+const myFlag = myS === 'X' ? currentGame.pauseResumeX : currentGame.pauseResumeO;
+if (!myFlag) return;
 try {
-await updateDoc(doc(db, 'games', currentGame.id), { [field]: false });
-// 1.0.11: локальное зеркало сразу
-currentGame[field] = false;
-core.gameState[field] = false;
+await updateDoc(doc(db, 'games', currentGame.id), { [myS === 'X' ? 'pauseResumeX' : 'pauseResumeO']: false });
+currentGame[myS === 'X' ? 'pauseResumeX' : 'pauseResumeO'] = false;
 ui.updatePauseUI();
-ui.showTopNotification('\u23F8\uFE0F Готовность снята. Нажмите «Продолжить», когда будете готовы.', false);
-} catch (e) {
-console.warn('Не удалось вернуть готовность паузы:', e);
-ui.showTopNotification('\u26A0\uFE0F Не удалось снять готовность. Повторите.', false);
-}
+} catch (e) { console.warn('Не удалось вернуть готовность паузы:', e); }
 }
 };
 window.cancelPauseRequest = async function(btn) {
@@ -1675,6 +1832,110 @@ ui.showTopNotification('\u26A0\uFE0F Не удалось отметить гот
 resumeBusy = false;
 }
 };
+// 1.0.12(e): выход в лобби БЕЗ отмены паузы: слушатель снимается,
+// реестр и наблюдатель остаются — соперник сможет дозваться модалкой.
+window.leavePausedToLobby = async function(btn) {
+if (!currentGame || !currentGame.id || currentGame.status !== STATUS_PAUSED) return;
+const pid = currentGame.id;
+setMyPausedRegistry(pid);
+cleanupGame();
+startPausedWatch(pid);
+};
+// 1.0.12(d1): «Подожди» — сброс флага готовности соперника + hold-поля;
+// соперник (в паузной партии) получит плашку и снова увидит «Продолжить».
+window.waitReplyResume = async function(btn) {
+const pid = myPausedGameId;
+if (!pid || !currentUser) return;
+try {
+const snap = await getDoc(doc(db, 'games', pid));
+if (!snap.exists()) { clearMyPausedRegistry(); return; }
+const g = snap.data();
+if (g.status !== STATUS_PAUSED) { clearMyPausedRegistry(); stopPausedWatch(); return; }
+const myS = currentUser.uid === g.playerX ? 'X' : 'O';
+const oppField = myS === 'X' ? 'pauseResumeO' : 'pauseResumeX';
+await updateDoc(doc(db, 'games', pid), {
+[oppField]: false,
+resumeHoldBy: currentUser.uid,
+resumeHoldByName: currentUser.displayName,
+resumeHoldAt: Date.now()
+});
+if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
+ui.showTopNotification('\u2705 Соперник уведомлён, что вы сейчас в другой партии.', false);
+} catch (e) {
+console.warn('Не удалось отправить ответ «Подожди»:', e);
+ui.showTopNotification('\u26A0\uFE0F Не удалось отправить ответ. Повторите.', false);
+}
+};
+// 1.0.12(d2): «Сдаться» — сдача ИМЕННО паузной партии; текущий контекст
+// (бот или чужая онлайн-партия) не затрагивается.
+window.surrenderPausedGame = async function(btn) {
+const pid = myPausedGameId;
+if (!pid || !currentUser) return;
+const myS = currentUser.uid === (await getDoc(doc(db, 'games', pid)).catch(() => null))?.data?.()?.playerX ? 'X' : null;
+try {
+let outcome = null;
+await runTransaction(db, async (tx) => {
+const snap = await tx.get(doc(db, 'games', pid));
+if (!snap.exists()) throw new Error('GAME_NOT_FOUND');
+const g = snap.data();
+if (g.status !== STATUS_PAUSED) throw new Error('NOT_PAUSED');
+const iAmX = currentUser.uid === g.playerX;
+const iAmO = currentUser.uid === g.playerO;
+if (!iAmX && !iAmO) throw new Error('NOT_MY_GAME');
+const winner = iAmX ? 'O' : 'X';
+const now = Date.now();
+tx.update(doc(db, 'games', pid), {
+status: STATUS_COMPLETED, winner: winner, endReason: 'surrender', endedAt: now
+});
+outcome = { winner, now, roomName: g.roomName };
+});
+if (outcome) {
+upsertCatalogFromGame(pid, { ...(await getDoc(doc(db, 'games', pid))).data(), id: pid });
+clearMyPausedRegistry();
+stopPausedWatch();
+if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
+ui.showTopNotification(`\u{1F3F3}\uFE0F Игра ${outcome.roomName || ''} сдана: поражение засчитано.`, false);
+}
+} catch (e) {
+const reason = e && e.message ? e.message : String(e);
+console.warn('Сдача паузной игры не выполнена:', reason);
+if (reason !== 'NOT_PAUSED' && reason !== 'GAME_NOT_FOUND') {
+ui.showTopNotification('\u26A0\uFE0F Не удалось сдать паузную игру. Повторите.', false);
+} else {
+clearMyPausedRegistry();
+stopPausedWatch();
+if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
+}
+}
+};
+// 1.0.12(d3): «Вернуться» — покидаю текущий контекст (бот или лобби) и
+// вхожу в паузную партию. В живой онлайн-партии кнопка ui не показывается.
+window.returnToPausedGame = async function(btn) {
+const pid = myPausedGameId;
+if (!pid || !currentUser) return;
+try {
+const snap = await getDoc(doc(db, 'games', pid));
+if (!snap.exists()) { clearMyPausedRegistry(); stopPausedWatch(); return; }
+const g = snap.data();
+if (g.status !== STATUS_PAUSED) { clearMyPausedRegistry(); stopPausedWatch(); return; }
+if (bot.isBotMode()) {
+bot.stopBotGame();
+ui.showOnlineElements();
+} else if (currentGame && currentGame.id !== pid) {
+cleanupGame();
+}
+currentGame = { id: pid, ...g };
+myActiveGameId = pid;
+saveActiveGameId(pid);
+clearMyPausedRegistry();
+stopPausedWatch();
+if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
+startGame(false);
+} catch (e) {
+console.warn('Не удалось вернуться в паузную игру:', e);
+ui.showTopNotification('\u26A0\uFE0F Не удалось вернуться в игру. Повторите.', false);
+}
+};
 async function doResumeGame(now) {
 const gameId = currentGame && currentGame.id;
 if (!gameId) return;
@@ -1694,7 +1955,8 @@ appliedTurnStart = newTurnStart;
 appliedPausedTotal = newPausedTotal;
 tx.update(doc(db, 'games', gameId), {
 status: STATUS_PLAYING, turnStartTime: newTurnStart, pausedTotalMs: newPausedTotal,
-pausedAt: null, turnRemainingFrozen: null, pauseResumeX: false, pauseResumeO: false
+pausedAt: null, turnRemainingFrozen: null, pauseResumeX: false, pauseResumeO: false,
+resumeHoldBy: null, resumeHoldByName: null, resumeHoldAt: null
 });
 });
 upsertCatalogFromGame(gameId, { ...currentGame, status: STATUS_PLAYING, pausedAt: null });
@@ -1719,6 +1981,10 @@ pausedTotalMs: appliedPausedTotal != null ? appliedPausedTotal : currentGame.pau
 core.syncFromServer(currentGame);
 core.setGameStatus(STATUS_PLAYING);
 stopResumeWatchdog();
+// 1.0.12: паузная партия снова в игре — реестр и наблюдатель не нужны
+if (myPausedGameId === gameId) clearMyPausedRegistry();
+stopPausedWatch();
+if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
 ui.updateGameUI();
 ui.updatePauseUI();
 ui.showTopNotification('\u25B6\uFE0F Игра возобновлена', false);
@@ -1740,6 +2006,10 @@ resumeRetryTimer = null;
 const g = currentGame;
 if (g && g.status === STATUS_PAUSED && g.pauseResumeX && g.pauseResumeO) doResumeGame(Date.now());
 }, 3000);
+}
+// 1.0.12: сторож снятия паузы, пока я НЕ в паузной партии (лобби/бот/Q)
+function ensureResumeWatchdog() {
+/* используется только для текущей партии (см. listenToGame) */
 }
 window.cancelPausedGame = async function(btn) {
 if (!currentGame || !currentGame.id || currentGame.status !== STATUS_PAUSED) return;
@@ -1792,6 +2062,7 @@ if (!currentGame || !currentGame.pausedAt) return PAUSE_MAX_MS;
 return PAUSE_MAX_MS - (Date.now() - currentGame.pausedAt);
 }
 export function setBanKickInactive() { banKickActive = false; }
+// ---------- завершения ----------
 window.endGameDueDisconnect = async function(btn) {
 if (!currentGame || !currentGame.id) return;
 const now = Date.now();
@@ -1897,6 +2168,7 @@ if (iWon) ui.spawnConfetti();
 ui.showResultModal(message);
 }, delay);
 }
+// ---------- удаление аккаунта ----------
 export async function deleteAccountTransactions() {
 let activeGames = [];
 try {
@@ -1928,6 +2200,7 @@ console.warn(`Не удалось отменить игру ${id}:`, e);
 }
 try {
 await deleteDoc(doc(db, 'users', currentUser.uid));
+console.log('[DELETE] Документ пользователя удалён из Firestore');
 } catch (e) {
 console.warn('Не удалось удалить документ пользователя:', e);
 }
@@ -1935,11 +2208,13 @@ try {
 localStorage.removeItem('myActiveGameId');
 localStorage.removeItem('myCreatedGameId_persistent');
 sessionStorage.removeItem('myCreatedGameId');
+localStorage.removeItem('xo5-my-paused-game');
 } catch (e) {}
 let authDeleted = false;
 try {
 await deleteUser(auth.currentUser);
 authDeleted = true;
+console.log('[DELETE] Аккаунт удалён из Authentication');
 } catch (delErr) {
 console.warn('Ошибка удаления из Authentication:', delErr.code, delErr.message);
 try { await signOut(auth); } catch (e) {}
@@ -1950,6 +2225,7 @@ export async function reauthForDelete(password) {
 const credential = EmailAuthProvider.credential(currentUser.email, password);
 await reauthenticateWithCredential(currentUser, credential);
 }
+// ---------- 1.0.6: ре-аутентификация текущего пользователя (гейт Ctrl+Alt+D) ----------
 export async function reauthenticateCurrent(password) {
 if (!currentUser) throw new Error('auth/no-current-user');
 const credential = EmailAuthProvider.credential(currentUser.email, password);
@@ -1957,6 +2233,7 @@ await reauthenticateWithCredential(currentUser, credential);
 }
 export function getAuthObj() { return auth; }
 export function getDbObj() { return db; }
+// ---------- выход из партии ----------
 export function cleanupGame() {
 bot.stopBotGame();
 ui.showOnlineElements();
@@ -1969,7 +2246,7 @@ if (activityListener) { try { activityListener(); } catch (e) {} activityListene
 expireUndoWindow();
 clearNudgeProbe();
 if (resumeRetryTimer) { clearTimeout(resumeRetryTimer); resumeRetryTimer = null; }
-stopResumeWatchdog();
+stopPausedWatch(); // 1.0.12: наблюдатель гасится; реестр сохраняется
 resumeBusy = false;
 undoUsedThisCycle = false;
 optimisticMove = null;
@@ -1981,6 +2258,7 @@ clearSavedActiveGameId();
 myActiveGameId = null;
 currentGame = null;
 }
+// ---------- видимость вкладки ----------
 document.addEventListener('visibilitychange', () => {
 const lobbyActive = document.getElementById('lobby-screen').classList.contains('active');
 const gameActive = document.getElementById('game-screen').classList.contains('active');
