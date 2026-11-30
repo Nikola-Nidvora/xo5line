@@ -1,90 +1,13 @@
 // ============================================================
 // XO5 · 5 в ряд · Модуль 5/8: интерфейс (DOM, модалки, таймеры, лобби-рендер)
-// v2.1.2 (релиз «тёмная тема»: логика переключения темы)
-// Держит весь DOM и визуальные состояния; сеть/транзакции — в xo5-online.js.
-// v2.1.1: #bot-lobby-btn принудительно скрывается вне бот-режима
-// (syncDynamicRow, resetGameDom); защиты в botToLobby/botPlayAgain от
-// броска активной онлайн-партии через устаревший оверлей бота.
-// v2.1.2: ДОБАВЛЕНО — секция темы (setTheme/applyTheme), хранение
-// предпочтения в localStorage ('xo5-theme'), пункт меню #mi-theme.
-// 1.0.11: синхронизация meta theme-color с темой игры (syncThemeColorMeta).
-// 1.0.12: подменю выбора темы (🌙 тёмная / 🌞 светлая / 🌫 системная) —
-// разметка xo5.html v2.1.0; тёмная тема стала стартовой по умолчанию
-// (system остаётся полноценным выбором); флаг xo5-returning для
-// редиректа «своих» игроков с визитки сразу в игру (index.html v2.1.4).
-// 1.0.13: после выбора темы в подменю меню шестерёнки закрывается само
-// сразу (window.closeTopSettings() в обработчике .theme-option).
-// 1.0.14: фикс generateInitialRevealed для нечётного INITIAL_GRID_SIZE —
-// целые ключи -4..4, зона строго центрирована на (0,0); при 9 старая
-// формула давала полуцелые ключи (зона смещена на полклетки, ходы
-// невозможны — canMoveInCell никогда не true).
-// 1.0.15: СПАСЕНИЕ ИЗ ЛОВУШКИ «ВИСЯЧАЯ МОДАЛКА БОТА»: closeBotModals()
-// при входе на экран онлайн-игры (модалка выбора не переживает переход);
-// запрет старта бота поверх активной онлайн-партии (startBotGameFromUI);
-// botToLobby/botPlayAgain при активной онлайн-партии больше не мёртвые —
-// выходят из бот-режима и возвращают игрока в онлайн-партию;
-// надёжный пересчёт канваса при повороте/ресайзе: orientationchange +
-// ResizeObserver на #canvas-wrapper + requestAnimationFrame (замер
-// после компоновки, поле всегда доедает свободное место).
-// 1.0.16: пункт меню «К визитке» (gotoHome) ведёт на SITE_HOME_URL +
-// '?home=1' — escape-параметр редиректа «своих» (index.html v2.1.4);
-// без него визитка мгновенно возвращала игрока в игру.
-// gotoSite() (баннер «К новой версии») оставлен с '?upd=' как прежде.
-// 1.0.17: АДМИН-ГЕЙТ Ctrl+Alt+D на боевом хосте: панель и window.debug
-// недоступны до разблокировки — текущий пользователь должен быть admin
-// И подтвердить пароль регистрации (online.reauthenticateCurrent,
-// Firebase Auth; пароля нет в коде). Разблокировка до закрытия вкладки
-// (sessionStorage 'xo5-debug-unlocked'), флаг дополнительно сверяется с
-// сессией при каждом открытии. localhost/127.0.0.1 — по-прежнему свободно.
-// Лазейка ?debug=1 УДАЛЕНА. Модалка разблокировки строится динамически
-// (разметка xo5.html не меняется); window.debug на боевом создаётся
-// только после разблокировки (buildDebugObject).
-// 1.0.18: CACHE-BUST для «К визитке» (пункт S4 хотелок): gotoHome()
-// добавляет к '?home=1' метку времени '&t=' — визитка всегда грузится
-// свежей с сервера, а не из кэша браузера; escape-логика index.html
-// (проверка has('home')) от дополнительного параметра не меняется.
-// 1.0.19: МОБИЛЬНАЯ ОТМЕНА ХОДА: (a) beginUndoCountdown в онлайн-ветке
-// принудительно сбрасывает btn.disabled — «залипший» disabled из бот-ветки
-// раньше убивал кнопку в онлайне после любой бот-партии (серая, не тапается);
-// (c) на тач-устройствах надписи кнопки без суффикса «[Backspace]».
-// 1.0.20: обёртка wrapUndoMoveForFeedback из 1.0.19(b) УДАЛЕНА —
-// единственным источником уведомления об отказе отмены теперь служит
-// xo5-online.js 1.0.7 (undoRejectMessage + showTopNotification в catch
-// транзакции): точная причина без двойной плашки и без перезаписи
-// формулировки общей. Пункты (a) и (c) из 1.0.19 сохранены.
-// 1.0.21: ГЛАЗИК ПАРОЛЯ: кнопка #eye-btn привязывается через
-// addEventListener (bindEyeButton), а не через inline onclick в разметке —
-// обработчик не зависит от разрешения inline-атрибутов (CSP/парсеры/
-// расширения) и ставится даже если в боевом xo5.html атрибут потерялся.
-// Защиты: датасет-флаг от повторной привязки; пропуск, если на кнопке
-// уже есть inline onclick (btn.onclick) — иначе при смешанном деплое
-// (старый html + новый ui) toggle сработает дважды за клик.
-// 1.0.22: (a) syncDynamicRow ВСЕГДА держит #controls-dynamic в
-// display:flex — ряд резервирует высоту (styles 1.0.28, блок 41.43):
-// поле не растягивается на пустой ряд и не прыгает при появлении
-// кнопок Отмена/Пнуть/В лобби; расчёт vis убран;
-// (b) бот-кнопка «В лобби» на таче получает короткую метку «🏠 В лобби» —
-// гарантированно влезает в резервный слот на узких экранах.
-// 1.0.23: ПАУЗА БЕЗ НИЖНЕЙ КНОПКИ «Вернуть паузу»: в STATUS_PAUSED
-// #pause-btn скрыт полностью (в STATUS_PLAYING — как прежде «Пауза»);
-// управление готовностью живёт только в модалке «Игра на паузе»:
-// не готов — «▶️ Продолжить»; после нажатия кнопка ЗАМЕНЯЕТСЯ на
-// «⏸️ Вернуть паузу» (отмена готовности), повторное нажатие возвращает
-// «Продолжить»; «Отменить игру» доступна всегда.
-// 1.0.24: НАПОМИНАНИЕ «Ваш ход! Пора сделать ход.» ПОВТОРЯЕТСЯ каждые
-// 10 секунд (MOVE_REMINDER_REPEAT_MS) после первого появления — пока
-// не сделан ход (turnStartTime сменился) или партия не вышла из
-// playing. Время ПЕРВОГО появления не изменено (MOVE_REMINDER_MS = 60 с).
-// 1.0.25: НАДЁЖНЫЕ КЛИКИ В МОДАЛКАХ ПАУЗ (лечение «пауза не снимается»):
-// кнопки #pause-buttons и #pause-request-buttons переведены на
-// data-action + ДЕЛЕГИРОВАНИЕ (один addEventListener на контейнер) —
-// клик больше не теряется, даже если innerHTML перерисован между
-// нажатием и отпусканием; перерисовка содержимого модалок теперь
-// только при смене сигнатуры состояния (моя готовность / чей запрос),
-// посекундный тик обновляет лишь текст лимита паузы.
-// База 1.0.9 не изменена, кроме двух документированных строк:
-// markReturningUser() в showScreen (ветка лобби) и clearReturningUser()
-// в успешном удалении аккаунта.
+// 1.0.26: КЛИКИ МОДАЛКИ ПАУЗЫ НАПРЯМУЮ: после каждой перерисовки кнопок
+// (#pause-buttons / #pause-request-buttons) на каждую кнопку вешается
+// собственный addEventListener (data-action). Делегирование на контейнер
+// удалено — исключены потеря клика при перерисовке и двойной вызов.
+// Сигнатурная перерисовка сохранена (кнопки меняются только при смене
+// состояния готовности), посекундно обновляется лишь текст лимита.
+// База 1.0.25 сохранена целиком (гейт отладки, напоминание 10 с,
+// резерв ряда, мобильная отмена, глазик, cache-bust визитки).
 // ============================================================
 import { doc, deleteDoc, getDoc, getDocs, updateDoc, setDoc, collection } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
 import { signOut } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js';
@@ -101,15 +24,12 @@ INITIAL_GRID_SIZE
 import * as core from './xo5-core.js';
 import * as online from './xo5-online.js';
 import * as bot from './xo5-bot.js';
-// ---------- Версия модуля и регистрация в реестре ----------
-export const MODULE_VERSION = '1.0.25';
+export const MODULE_VERSION = '1.0.26';
 if (typeof window !== 'undefined') {
 window.XO5_VERSIONS = window.XO5_VERSIONS || {};
 window.XO5_VERSIONS.ui = MODULE_VERSION;
 }
-// ---------- 1.0.24: интервал повтора напоминания о ходе ----------
 const MOVE_REMINDER_REPEAT_MS = 10000;
-// ---------- мелкие чистые утилиты ----------
 export function escapeHtml(value) {
 if (value === null || value === undefined) return '';
 return String(value).replace(/[&<>"']/g, c => ({
@@ -146,10 +66,6 @@ else btn.classList.remove('busy');
 }
 export function generateInitialRevealed() {
 const revealed = [];
-// 1.0.14: целочисленный старт — работает и для чётного, и для нечётного
-// INITIAL_GRID_SIZE: 9 → -4..4 (центр строго (0,0)); 10 → -5..4 (как прежде).
-// Старая формула (-N/2 .. N/2) при нечётном N давала полуцелые ключи:
-// зона смещалась на полклетки, а клетки становились недоступны для ходов.
 const start = -Math.floor(INITIAL_GRID_SIZE / 2);
 const end = start + INITIAL_GRID_SIZE - 1;
 for (let x = start; x <= end; x++)
@@ -162,13 +78,11 @@ if (count % 20 === 0) return `\u{1F680} Вам дал мега-пендель и
 if (count % 3 === 0) return `\u{1F4A5} Вам дал большой пендель игрок ${name}!`;
 return `\u{1F9B6} Вас пнул игрок ${name}!`;
 }
-// ---------- версия ----------
 export function displayVersion() {
 const versionText = `v${VERSION} | ${AUTHORS}`;
 document.querySelectorAll('.version').forEach(el => { el.textContent = versionText; });
 }
 displayVersion();
-// ---------- сводка версий модулей (для панели отладки и debug.versions) ----------
 export function collectModuleVersions() {
 const regs = (typeof window !== 'undefined' && window.XO5_VERSIONS) ? window.XO5_VERSIONS : {};
 const out = { game: VERSION };
@@ -185,7 +99,6 @@ if (!el) return;
 el.textContent = versionSummaryLine();
 el.title = 'Версии модулей XO5 (debug.versions() — подробнее)';
 }
-// ---------- состояния UI-модуля ----------
 let fullscreenMode = false;
 let bossMode = false;
 let sleepMode = false;
@@ -212,7 +125,6 @@ let lastDotState = '';
 let botThinkingUi = false;
 let onlineTransitionPending = false;
 let onlineTransitionTimer = null;
-// 1.0.25: сигнатуры последнего рендера кнопок модалок пауз
 let lastPauseButtonsSig = '';
 let lastPauseReqSig = '';
 export function isFullscreen() { return fullscreenMode; }
@@ -227,19 +139,15 @@ export function getLastOppResumeFlag() { return lastOppResumeFlag; }
 export function setLastOppResumeFlag(v) { lastOppResumeFlag = !!v; }
 export function setForcedDisconnect(v) { forcedDisconnect = !!v; }
 export function isOnlineTransitionPending() { return onlineTransitionPending; }
-// ---------- классы режимов на контейнере (v2.1.0) ----------
 function applyModeClasses() {
 const mc = document.getElementById('main-container');
 if (!mc) return;
 mc.classList.toggle('bot-mode', bot.isBotMode());
 mc.classList.toggle('touch-mode', core.getTouchMode());
 }
-// ---------- ТЕМА (v2.1.2; 1.0.12: подменю выбора и старт с тёмной) ----------
 const THEME_STORAGE_KEY = 'xo5-theme';
-// 1.0.11: фирменные сплошные цвета адресной строки
 const THEME_COLOR_LIGHT = '#667eea';
 const THEME_COLOR_DARK = '#35354f';
-// 1.0.12: подписи предпочтений для пункта меню
 const THEME_LABELS = { dark: 'тёмная', light: 'светлая', system: 'системная' };
 let themePref = 'dark';
 let themeMediaQuery = null;
@@ -248,7 +156,7 @@ try {
 const v = localStorage.getItem(THEME_STORAGE_KEY);
 if (v === 'light' || v === 'dark' || v === 'system') return v;
 } catch (e) {}
-return 'dark'; // 1.0.12: тёмная — стартовая тема
+return 'dark';
 }
 function resolveTheme(pref) {
 if (pref === 'light') return 'light';
@@ -260,7 +168,6 @@ return 'light';
 }
 export function getThemePref() { return themePref; }
 export function getThemeResolved() { return resolveTheme(themePref); }
-// 1.0.11: адресная строка следует за темой игры
 function syncThemeColorMeta() {
 const color = resolveTheme(themePref) === 'dark' ? THEME_COLOR_DARK : THEME_COLOR_LIGHT;
 document.querySelectorAll('meta[name="theme-color"]').forEach(m => { m.setAttribute('content', color); });
@@ -276,7 +183,6 @@ themePref = (pref === 'light' || pref === 'dark' || pref === 'system') ? pref : 
 try { localStorage.setItem(THEME_STORAGE_KEY, themePref); } catch (e) {}
 applyTheme();
 }
-// ---------- 1.0.12: подменю выбора темы ----------
 function themeSubmenuEl() { return document.getElementById('theme-submenu'); }
 function openThemeSubmenu() {
 const sub = themeSubmenuEl();
@@ -288,10 +194,9 @@ if (sub) sub.classList.remove('open');
 }
 window.toggleThemeSubmenu = function() {
 const sub = themeSubmenuEl();
-if (!sub) { window.toggleThemeFromMenu(); return; } // fallback: разметка без подменю
+if (!sub) { window.toggleThemeFromMenu(); return; }
 sub.classList.toggle('open');
 };
-// совместимость с прежней кнопкой-переключателем
 window.toggleThemeFromMenu = function() {
 setTheme(getThemeResolved() === 'dark' ? 'light' : 'dark');
 };
@@ -319,8 +224,6 @@ else if (themeMediaQuery.addListener) themeMediaQuery.addListener(onChange);
 }
 } catch (e) { themeMediaQuery = null; }
 applyTheme();
-// 1.0.12: клик по пункту темы раскрывает/сворачивает подменю;
-// stopPropagation — чтобы документ-слушатель не закрыл всё меню шестерёнки
 const mi = document.getElementById('mi-theme');
 if (mi) mi.addEventListener('click', (e) => {
 e.stopPropagation();
@@ -333,13 +236,12 @@ btn.addEventListener('click', (e) => {
 e.stopPropagation();
 setTheme(btn.getAttribute('data-theme-choice'));
 closeThemeSubmenu();
-window.closeTopSettings(); // 1.0.13: меню закрывается само сразу после выбора
+window.closeTopSettings();
 });
 });
 }
 }
 initTheme();
-// ---------- 1.0.12: флаг возвращающегося игрока (для редиректа с визитки) ----------
 const RETURNING_KEY = 'xo5-returning';
 export function markReturningUser() {
 try { localStorage.setItem(RETURNING_KEY, '1'); } catch (e) {}
@@ -347,7 +249,6 @@ try { localStorage.setItem(RETURNING_KEY, '1'); } catch (e) {}
 export function clearReturningUser() {
 try { localStorage.removeItem(RETURNING_KEY); } catch (e) {}
 }
-// ---------- уведомления сверху ----------
 export function clearTopNotification() {
 const notif = document.getElementById('join-notification');
 if (notifTimer) { clearTimeout(notifTimer); notifTimer = null; }
@@ -375,7 +276,6 @@ if (notifTimer) { clearTimeout(notifTimer); notifTimer = null; }
 notif.textContent = '\u{1F634} Через 30 сек игра уснёт из-за неактивности. Кликните, чтобы остаться';
 notif.className = 'join-notification active sleep-warning';
 }
-// ---------- принудительный переход в онлайн ----------
 export function showOpponentJoinedTransition(opponentName, callback) {
 const notif = document.getElementById('join-notification');
 if (!notif) { callback(); return; }
@@ -399,7 +299,6 @@ const goBtn = document.getElementById('notif-go-btn');
 if (goBtn) goBtn.addEventListener('click', go);
 onlineTransitionTimer = setTimeout(go, 3000);
 }
-// ---------- звук ----------
 function initAudioContext() {
 if (!globalAudioContext) {
 try { globalAudioContext = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
@@ -424,7 +323,6 @@ oscillator.stop(globalAudioContext.currentTime + 0.6);
 }
 document.addEventListener('click', initAudioContext, { once: true });
 document.addEventListener('keydown', initAudioContext, { once: true });
-// ---------- активность и сон ----------
 function registerActivity() {
 if (sleepMode) return;
 lastUserActivityAt = Date.now();
@@ -486,13 +384,11 @@ window.addEventListener('pointerdown', registerActivity, true);
 window.addEventListener('keydown', registerActivity, true);
 window.addEventListener('wheel', registerActivity, { passive: true, capture: true });
 window.addEventListener('scroll', registerActivity, { passive: true, capture: true });
-// ---------- антибосс ----------
 window.toggleBossMode = function() {
 bossMode = !bossMode;
 const o = document.getElementById('boss-overlay');
 if (o) o.style.display = bossMode ? 'block' : 'none';
 };
-// ---------- точка соединения ----------
 export function paintConnectionDot(onlineOk, offline, blink, establishing) {
 const dot = document.getElementById('connection-dot');
 if (!dot) return;
@@ -519,7 +415,6 @@ void dot.offsetWidth;
 dot.classList.add('blink-once');
 }
 }
-// ---------- бан-оверлей ----------
 export function showBanOverlay() { document.getElementById('ban-overlay').classList.add('active'); }
 export function hideBanOverlay() { document.getElementById('ban-overlay').classList.remove('active'); }
 const banLogoutBtn = document.getElementById('ban-logout-btn');
@@ -530,7 +425,6 @@ hideBanOverlay();
 try { await signOut(online.getAuthObj()); } catch (e) {}
 });
 }
-// ---------- сообщения и модалки ----------
 export function showMessage(elementId, message) {
 const el = document.getElementById(elementId);
 if (!el) return;
@@ -564,7 +458,6 @@ if (!g || !g.id) return;
 if (g.status !== STATUS_PLAYING) return;
 document.getElementById('confirm-overlay').classList.add('active');
 };
-// ---------- конфетти ----------
 export function spawnConfetti() {
 try {
 if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -586,7 +479,6 @@ document.body.appendChild(layer);
 setTimeout(() => layer.remove(), CONFETTI_LIFETIME_MS);
 } catch (e) {}
 }
-// ---------- символ игрока: шапка и лотерея ----------
 export function setHeaderSymbolPlain(sym) {
 const symbolEl = document.getElementById('player-symbol');
 if (!symbolEl) return;
@@ -639,7 +531,6 @@ showTopNotification(`\u{1F3AF} Вы играете за ${sym}!`, false);
 setHeaderSymbolPlain(sym);
 }
 });
-// ---------- индикатор хода (v2.1.0: только верхняя панель) и шапка партии ----------
 export function setTurnIndicator(text, cls) {
 const el = document.getElementById('turn-indicator-top');
 if (!el) return;
@@ -712,7 +603,6 @@ if (game.status === STATUS_CANCELLED) { setTurnIndicator('\u274C Отменен�
 const isMyTurn = core.gameState.currentTurn === mySymbol;
 setTurnIndicator(isMyTurn ? '\u{1F3AF} Ваш ход' : '\u23F3 Ход соперника', isMyTurn ? 'my-turn' : 'opponent-turn');
 }
-// ---------- статистика в DOM ----------
 function buildStatsHtml(w, l, n, gx, go) {
 return `\u{1F3C6} <span class="stat-num">${w}</span> \u2022 ` +
 `\u{1F614} <span class="stat-num">${l}</span> \u2022 ` +
@@ -761,7 +651,6 @@ oppUid ? getDoc(doc(dbObj, 'users', oppUid)).catch(() => null) : Promise.resolve
 if (mySnap && mySnap.exists) renderShortStats(myEl, mySnap.data());
 if (oppSnap && oppSnap.exists) renderShortStats(oppEl, oppSnap.data());
 }
-// ---------- экраны ----------
 export function showScreen(id) {
 document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
 document.getElementById(id).classList.add('active');
@@ -775,7 +664,6 @@ if (id === 'game-screen') {
 container.classList.add('game-mode');
 container.classList.remove('compact-mode');
 container.classList.remove('lobby-min');
-// 1.0.15: онлайн-игра не может стартовать под висячей модалкой бота
 if (!bot.isBotMode()) closeBotModals();
 core.resizeCanvas(fullscreenMode);
 applyModeClasses();
@@ -801,7 +689,7 @@ if (u) u.focus();
 }, 50);
 }
 if (id === 'lobby-screen') {
-markReturningUser(); // 1.0.12: флаг «игрок зарегистрирован в этом браузере»
+markReturningUser();
 lobbyPausedByVisibility = false;
 online.listenToAvailableGames();
 startLobbyCleanup();
@@ -814,7 +702,6 @@ online.pauseLobbySubscriptions();
 hideBotButton();
 }
 }
-// ---------- 1.0.15: надёжный пересчёт канваса (поворот экрана, ресайз) ----------
 let canvasResizeRaf = 0;
 function scheduleCanvasResize() {
 if (!document.getElementById('game-screen').classList.contains('active')) return;
@@ -832,7 +719,6 @@ if (canvasWrapEl && typeof ResizeObserver !== 'undefined') {
 new ResizeObserver(() => scheduleCanvasResize()).observe(canvasWrapEl);
 }
 } catch (e) {}
-// ---------- меню шестерёнки и справка ----------
 export function refreshSettingsMenu() {
 const lo = document.getElementById('mi-logout');
 const de = document.getElementById('mi-delete');
@@ -841,7 +727,7 @@ const hasSession = !!(online.getCurrentUser() && online.getAppEntered());
 if (lo) lo.style.display = hasSession ? '' : 'none';
 if (de) de.style.display = hasSession ? '' : 'none';
 if (sl) sl.style.display = hasSession ? '' : 'none';
-updateThemeMenuItem(); // v2.1.2: свежая подпись пункта темы при каждом открытии
+updateThemeMenuItem();
 }
 window.toggleTopSettings = function(event) {
 event.stopPropagation();
@@ -886,24 +772,19 @@ btn.textContent = '\u{1F441}\uFE0F';
 btn.title = 'Показать пароль';
 }
 };
-// ---------- 1.0.21: привязка глазика пароля через addEventListener ----------
 (function bindEyeButton() {
 const btn = document.getElementById('eye-btn');
 if (!btn) return;
 if (btn.dataset.uiBound === '1') return;
-if (btn.onclick) return; // inline-обработчик уже живёт — не дублируем
+if (btn.onclick) return;
 btn.dataset.uiBound = '1';
 btn.addEventListener('click', () => { window.togglePasswordVisibility(); });
 })();
-// ---------- навигация и маяк ----------
 window.gotoSite = function() {
 location.replace(SITE_HOME_URL + '?upd=' + Date.now());
 };
 window.gotoHome = function() {
 window.closeTopSettings();
-// 1.0.16: escape-параметр ?home=1 — визитка не редиректит «своих» обратно
-// 1.0.18: cache-bust &t= — визитка всегда грузится свежей с сервера,
-// а не из кэша браузера; проверка has('home') в index.html не страдает
 location.replace(SITE_HOME_URL + '?home=1&t=' + Date.now());
 };
 function showUpdateBanner(remoteVersion) {
@@ -941,9 +822,7 @@ s.onerror = () => finish(false);
 document.head.appendChild(s);
 });
 }
-// ---------- отладочная панель и админ-гейт (1.0.17) ----------
 let debugPanelOpen = false;
-// 1.0.17: localhost/127.0.0.1 — отладка свободна; ?debug=1 УДАЛЁН.
 const DEBUG_LOCAL = (typeof location !== 'undefined') &&
 (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
 const DEBUG_UNLOCK_KEY = 'xo5-debug-unlocked';
@@ -955,7 +834,6 @@ return (u.displayName || '').toLowerCase() === 'admin';
 function debugUnlockedSession() {
 try { return sessionStorage.getItem(DEBUG_UNLOCK_KEY) === '1'; } catch (e) { return false; }
 }
-// Гейт: локально — всегда; на боевом — флаг вкладки + живая сессия admin
 function debugGateOk() {
 return DEBUG_LOCAL || (debugUnlockedSession() && isAdminUser());
 }
@@ -996,7 +874,6 @@ checkbox.dispatchEvent(new Event('change'));
 }
 });
 });
-// ---------- 1.0.17: модалка разблокировки отладки (строится динамически) ----------
 let debugAuthOverlay = null;
 function ensureDebugAuthModal() {
 if (debugAuthOverlay) return debugAuthOverlay;
@@ -1081,7 +958,6 @@ closeDebugAuthModal();
 buildDebugObject();
 openDebugPanel();
 }
-// ---------- глобальная клавиатура ----------
 const PAN_KEYS = {
 KeyW: [0, -1], ArrowUp: [0, -1],
 KeyS: [0, 1], ArrowDown: [0, 1],
@@ -1098,7 +974,6 @@ return;
 if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
 if (e.ctrlKey && e.altKey && e.code === 'KeyD') {
 e.preventDefault();
-// 1.0.17: на боевом хосте панель открывается только через гейт
 if (debugPanelOpen) { window.closeDebugPanel(); return; }
 if (debugGateOk()) { buildDebugObject(); openDebugPanel(); }
 else showDebugAuthModal();
@@ -1129,7 +1004,6 @@ window.undoMove();
 window.resetView = function() { core.resetView(); core.setAimMode('keys'); };
 window.zoomIn = function() { core.zoomIn(); core.setAimMode('keys'); };
 window.zoomOut = function() { core.zoomOut(); core.setAimMode('keys'); };
-// ---------- таймеры партии (DOM) ----------
 export function timerTick() {
 if (!core.getCanvasEl()) return;
 const now = Date.now();
@@ -1188,9 +1062,6 @@ const pct = Math.max(0, (remaining / TURN_AUTO_END_TIME) * 100);
 bar.style.width = pct + '%';
 txt.textContent = formatTime(remaining);
 const myS = user.uid === core.gameState.playerX ? 'X' : 'O';
-// 1.0.24: первое появление напоминания — как прежде (MOVE_REMINDER_MS);
-// далее повторы каждые MOVE_REMINDER_REPEAT_MS, пока мой ход и статус
-// playing; смена хода (turnStartTime) сбрасывает цикл
 if (core.gameState.currentTurn === myS && elapsed >= MOVE_REMINDER_MS) {
 const ts = core.gameState.turnStartTime;
 if (lastReminderTurnLocal !== ts) {
@@ -1220,7 +1091,7 @@ document.getElementById('turn-timer-text').textContent = '\u221E';
 }
 }
 let lastReminderTurnLocal = 0;
-let nextReminderAt = 0; // 1.0.24: метка времени следующего повтора напоминания
+let nextReminderAt = 0;
 export function startTimerUpdate() {
 stopTimerUpdate();
 timerTick();
@@ -1229,7 +1100,6 @@ timerInterval = setInterval(timerTick, 1000);
 export function stopTimerUpdate() {
 if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
 }
-// ---------- статус соперника ----------
 export function checkOpponentStatus() {
 if (bot.isBotMode()) return;
 if (!core.getCanvasEl() || !online.getCurrentUser()) return;
@@ -1306,7 +1176,24 @@ opponentCheckInterval = setInterval(checkOpponentStatus, 5000);
 export function stopOpponentCheck() {
 if (opponentCheckInterval) { clearInterval(opponentCheckInterval); opponentCheckInterval = null; }
 }
-// ---------- баннеры пауз ----------
+// 1.0.26: прямая привязка кликов к кнопкам модалок пауз после каждой перерисовки
+function bindPauseButtonsDirect(box) {
+if (!box) return;
+box.querySelectorAll('button[data-action]').forEach(b => {
+if (b.dataset.bound === '1') return;
+b.dataset.bound = '1';
+b.addEventListener('click', (ev) => {
+ev.stopPropagation();
+const a = b.getAttribute('data-action');
+if (a === 'resume') window.pressResume(b);
+else if (a === 'unresume') window.requestPause(b);
+else if (a === 'cancel-pause') window.cancelPausedGame(b);
+else if (a === 'accept') window.acceptPause(b);
+else if (a === 'decline') window.declinePause(b);
+else if (a === 'cancel-request') window.cancelPauseRequest(b);
+});
+});
+}
 export function updatePauseUI() {
 if (bot.isBotMode()) {
 const reqBanner = document.getElementById('pause-request-banner');
@@ -1346,7 +1233,6 @@ if (status === STATUS_PLAYING) {
 if (pauseBtn) { pauseBtn.style.display = ''; pauseBtn.textContent = '\u23F8\uFE0F Пауза'; }
 if (surrenderBtn) surrenderBtn.style.display = '';
 if (game.pauseRequestedBy) {
-// 1.0.25: рендер по сигнатуре (чей запрос), кнопки через data-action
 const mine = game.pauseRequestedBy === user.uid;
 const sig = mine ? 'mine' : 'opp';
 if (sig !== lastPauseReqSig) {
@@ -1358,14 +1244,13 @@ reqButtons.innerHTML = `<button class="secondary" data-action="cancel-request">�
 reqText.textContent = `\u23F8\uFE0F Игрок ${game.pauseRequestedByName || 'соперник'} предлагает поставить игру на паузу`;
 reqButtons.innerHTML = `<button data-action="accept">Согласен</button><button class="secondary" data-action="decline">Отклонить</button>`;
 }
+bindPauseButtonsDirect(reqButtons);
 }
 reqBanner.classList.add('active');
 } else {
 lastPauseReqSig = '';
 }
 } else if (status === STATUS_PAUSED) {
-// 1.0.23: нижней кнопки «Вернуть паузу» больше нет — в паузе #pause-btn
-// скрыт полностью; управление готовностью только в модалке паузы
 if (pauseBtn) pauseBtn.style.display = 'none';
 if (surrenderBtn) surrenderBtn.style.display = 'none';
 disconnectBanner.classList.remove('active');
@@ -1379,7 +1264,6 @@ resumeBanner.classList.add('active');
 }
 if (online.endGameDuePauseExpiredIfOver()) return;
 const pauseRemaining = online.getPauseRemainingMs();
-// 1.0.25: посекундно обновляется ТОЛЬКО текст лимита — кнопки не трогаем
 pauseLimit.textContent = `До авто-отмены игры: ${formatTime(pauseRemaining)}`;
 if (pauseRemaining < online.getPauseWarnMs()) {
 pauseLimit.classList.add('warn');
@@ -1387,8 +1271,6 @@ pauseLimit.textContent += ' — меньше суток!';
 } else {
 pauseLimit.classList.remove('warn');
 }
-// 1.0.25: кнопки меняются по нажатию через снапшот, но перерисовка
-// innerHTML только при смене сигнатуры — клики не теряются
 const sig = myFlag ? 'ready' : 'wait';
 if (sig !== lastPauseButtonsSig) {
 lastPauseButtonsSig = sig;
@@ -1399,6 +1281,7 @@ pauseButtons.innerHTML = `<button data-action="unresume">\u23F8\uFE0F Верну
 pauseState.textContent = 'Оба игрока должны нажать «Продолжить» для возобновления.';
 pauseButtons.innerHTML = `<button data-action="resume">\u25B6\uFE0F Продолжить</button><button class="danger" data-action="cancel-pause">Отменить игру</button>`;
 }
+bindPauseButtonsDirect(pauseButtons);
 }
 pauseBanner.classList.add('active');
 } else {
@@ -1407,44 +1290,11 @@ if (surrenderBtn) surrenderBtn.style.display = 'none';
 }
 core.refreshCanvasCursor();
 }
-// ---------- 1.0.25: делегирование кликов кнопок модалок пауз ----------
-// Один слушатель на контейнер переживает любые перерисовки innerHTML:
-// действие читается из data-action нажатой кнопки. Это устраняет класс
-// бага «клик потерялся», когда узел кнопки заменялся между нажатием и
-// отпусканием (раньше пауза могла зависать именно так).
-(function bindPauseDelegation() {
-const pauseBox = document.getElementById('pause-buttons');
-if (pauseBox && pauseBox.dataset.uiBound !== '1') {
-pauseBox.dataset.uiBound = '1';
-pauseBox.addEventListener('click', (e) => {
-const btn = e.target.closest ? e.target.closest('button[data-action]') : null;
-if (!btn || !pauseBox.contains(btn)) return;
-const action = btn.getAttribute('data-action');
-if (action === 'resume') window.pressResume(btn);
-else if (action === 'unresume') window.requestPause(btn);
-else if (action === 'cancel-pause') window.cancelPausedGame(btn);
-});
-}
-const reqBox = document.getElementById('pause-request-buttons');
-if (reqBox && reqBox.dataset.uiBound !== '1') {
-reqBox.dataset.uiBound = '1';
-reqBox.addEventListener('click', (e) => {
-const btn = e.target.closest ? e.target.closest('button[data-action]') : null;
-if (!btn || !reqBox.contains(btn)) return;
-const action = btn.getAttribute('data-action');
-if (action === 'accept') window.acceptPause(btn);
-else if (action === 'decline') window.declinePause(btn);
-else if (action === 'cancel-request') window.cancelPauseRequest(btn);
-});
-}
-})();
-// ---------- кнопка отмены хода ----------
 export function beginUndoCountdown() {
 const btn = document.getElementById('undo-btn');
 if (!btn) return;
 btn.style.display = '';
 syncDynamicRow();
-// 1.0.19(c): на тач-устройствах суффикс [Backspace] не показываем
 const touch = core.getTouchMode();
 if (bot.isBotMode()) {
 if (bot.canUndoBotMove()) {
@@ -1456,7 +1306,6 @@ btn.textContent = '\u21A9\uFE0F Отменить (—)';
 }
 return;
 }
-// 1.0.19(a): сброс «залипшего» disabled из бот-режима
 btn.disabled = false;
 const tick = () => {
 const info = online.getUndoInfo();
@@ -1477,16 +1326,13 @@ const btn = document.getElementById('undo-btn');
 if (btn) btn.style.display = 'none';
 syncDynamicRow();
 }
-// 1.0.22(a): ряд #controls-dynamic — зарезервированная зона (styles 1.0.28)
 function syncDynamicRow() {
 const row = document.getElementById('controls-dynamic');
 if (!row) return;
 const b = document.getElementById('bot-lobby-btn');
-// v2.1.1: бот-кнопка «В лобби» не имеет права быть видимой вне бот-режима
 if (b && !bot.isBotMode()) b.style.display = 'none';
 row.style.display = 'flex';
 }
-// ---------- кнопка пинка ----------
 export function updateNudgeButton() {
 const btn = document.getElementById('nudge-btn');
 if (!btn) return;
@@ -1521,7 +1367,6 @@ btn.disabled = disabled;
 btn.textContent = label;
 syncDynamicRow();
 }
-// ---------- сброс DOM ----------
 export function resetGameDom() {
 if (bot.isBotMode()) return;
 opponentDisconnected = false;
@@ -1530,8 +1375,8 @@ forcedDisconnect = false;
 lastOppResumeFlag = false;
 lastNudgeUi = '';
 lastReminderTurnLocal = 0;
-nextReminderAt = 0; // 1.0.24: сброс цикла повторов напоминания
-lastPauseButtonsSig = ''; // 1.0.25: сброс сигнатур рендера модалок пауз
+nextReminderAt = 0;
+lastPauseButtonsSig = '';
 lastPauseReqSig = '';
 document.getElementById('disconnect-banner').classList.remove('active');
 document.getElementById('update-banner').classList.remove('active');
@@ -1540,13 +1385,11 @@ document.getElementById('pause-banner').classList.remove('active');
 document.getElementById('resume-notice-banner').classList.remove('active');
 const nudgeBtn = document.getElementById('nudge-btn');
 if (nudgeBtn) nudgeBtn.style.display = 'none';
-// v2.1.1: гасим бот-кнопку при входе в онлайн-партию и при закрытии модалок
 const botLobbyBtn = document.getElementById('bot-lobby-btn');
 if (botLobbyBtn) botLobbyBtn.style.display = 'none';
 endUndoCountdown();
 syncDynamicRow();
 }
-// ---------- лобби: рендер списка ----------
 function getStatusText(status) {
 switch (status) {
 case STATUS_WAITING: return '\u23F3 Ожидание';
@@ -1759,7 +1602,6 @@ list.appendChild(item);
 }
 updateLobbyCountdowns();
 }
-// ---------- удаление аккаунта ----------
 const delForm = document.getElementById('delete-account-form');
 if (delForm) delForm.addEventListener('submit', (e) => { e.preventDefault(); });
 function showDeleteAccountError(text) {
@@ -1823,7 +1665,7 @@ online.cleanupGame();
 resetGameDom();
 const authDeleted = await online.deleteAccountTransactions();
 accountDeletionInProgress = false;
-clearReturningUser(); // 1.0.12: удалённый аккаунт больше не «свой» для визитки
+clearReturningUser();
 window.closeDeleteAccountModal();
 showScreen('auth-screen');
 if (authDeleted) showMessage('auth-success', '\u2705 Аккаунт полностью удалён. Вход больше невозможен.');
@@ -1835,7 +1677,6 @@ if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Да, �
 showDeleteAccountError('\u274C Ошибка при удалении: ' + (error.message || error));
 }
 };
-// ---------- бот-режим: модалка выбора ----------
 let botSelectedPersona = 'novice';
 let botSelectedSide = 'X';
 function unlockHintFor(p) {
@@ -1844,7 +1685,6 @@ const over = bot.PERSONAS.find(x => x.id === p.unlockOver);
 const word = (p.unlockNeed === 1) ? 'победа' : 'победы';
 return `${p.unlockNeed} ${word} над ${over ? over.name : 'предыдущим уровнем'}`;
 }
-// ---------- 1.0.15: закрытие обеих модалок бота (спасение из ловушки) ----------
 export function closeBotModals() {
 const sel = document.getElementById('bot-select-overlay');
 if (sel) sel.classList.remove('active');
@@ -1899,7 +1739,6 @@ container.appendChild(btn);
 }
 window.startBotGameFromUI = function() {
 window.closeBotSelectModal();
-// 1.0.15: бот не стартует поверх активной онлайн-партии
 const g = online.getCurrentGame();
 if (g && (g.status === STATUS_PLAYING || g.status === STATUS_PAUSED)) return;
 bot.startBotGame(botSelectedPersona, botSelectedSide);
@@ -1943,7 +1782,6 @@ if (myStats) myStats.style.display = 'none';
 const lobbyBtn = ensureBotLobbyButton();
 if (lobbyBtn) {
 lobbyBtn.style.display = '';
-// 1.0.22(b): короткая метка на таче — гарантированно влезает в слот
 lobbyBtn.textContent = core.getTouchMode() ? '\u{1F3E0} В лобби' : '\u{1F3E0} В лобби (отмена игры)';
 }
 syncDynamicRow();
@@ -1990,12 +1828,10 @@ setTurnIndicator('\u{1F3C6} Игра завершена', 'paused-turn');
 }
 window.botPlayAgain = function() {
 if (onlineTransitionPending) return;
-// v2.1.1: защита от запуска бота поверх активной онлайн-партии
 const g = online.getCurrentGame();
 if (g && (g.status === STATUS_PLAYING || g.status === STATUS_PAUSED)) {
 const overlay = document.getElementById('bot-result-overlay');
 if (overlay) overlay.classList.remove('active');
-// 1.0.15: спасение — выходим из бот-режима и возвращаем в онлайн-партию
 if (bot.isBotMode()) {
 bot.stopBotGame();
 showOnlineElements();
@@ -2011,11 +1847,8 @@ enterBotGameUI();
 window.botToLobby = function() {
 const overlay = document.getElementById('bot-result-overlay');
 if (overlay) overlay.classList.remove('active');
-// v2.1.1: не бросаем активную онлайн-партию через устаревший оверлей бота
 const g = online.getCurrentGame();
 if (g && (g.status === STATUS_PLAYING || g.status === STATUS_PAUSED)) {
-// 1.0.15: кнопка больше не мёртвая — гасим бот-режим и возвращаем
-// игрока в его онлайн-партию (вместо зависания до F5)
 if (bot.isBotMode()) {
 bot.stopBotGame();
 showOnlineElements();
@@ -2041,7 +1874,6 @@ export function hideBotButton() {
 const btn = document.getElementById('bot-game-btn');
 if (btn) btn.style.display = 'none';
 }
-// ---------- отладочный объект (1.0.17: создаётся только после гейта) ----------
 function buildDebugObject() {
 if (window.debug) return;
 window.debug = {
@@ -2070,9 +1902,7 @@ get accountDeletionInProgress() { return accountDeletionInProgress; },
 get lobbyConfig() { return online.lobbyConfig; },
 get botMode() { return bot.isBotMode(); },
 get botStats() { return bot.getBotStats(); },
-// v2.1.2: текущая тема (предпочтение и разрешённое значение)
 get theme() { return { pref: themePref, resolved: resolveTheme(themePref) }; },
-// 1.0.12: флаг возвращающегося игрока (для редиректа с визитки)
 get returningFlag() {
 try { return localStorage.getItem('xo5-returning'); } catch (e) { return null; }
 },
@@ -2280,7 +2110,6 @@ console.log('  Дворник протухших — только в админ�
 };
 console.log('%c[DEBUG] window.debug построен и доступен', 'color: #a6e3a1; font-weight: bold;');
 }
-// 1.0.17: на localhost отладка свободна сразу; на боевом — только после гейта
 if (DEBUG_LOCAL) {
 buildDebugObject();
 } else {
