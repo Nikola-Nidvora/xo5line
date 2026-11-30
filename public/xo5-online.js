@@ -1,34 +1,47 @@
 // ============================================================
 // XO5 · 5 в ряд · Модуль 4/8: онлайн (Firebase, сессии, лобби, транзакции)
 // v2.0.7 (центрирование прицела на ход соперника на ПК)
-// 1.0.5: защита от «висячей модалки бота».
-// 1.0.6: ГЕЙТ ОТЛАДКИ (только admin): reauthenticateCurrent; резерв имён admin.
-// 1.0.7: ВИДИМЫЙ ОТКАЗ ОТМЕНЫ ХОДА (undoRejectMessage + плашка).
-// 1.0.8: ПАУЗА НЕ СЧИТАЕТСЯ ОТСУТСТВИЕМ (освежение меток активности);
-// clearNudgeProbe + forcedDisconnect=false при входе в паузу.
-// 1.0.9: doResumeGame ЧЕРЕЗ runTransaction (paused + оба флага), fresh-g
-// расчёт разморозки; автоповтор scheduleResumeRetry.
+// 1.0.5: защита от «висячей модалки бота»: онлайн-ветка startGame()
+// принудительно закрывает модалки бота перед показом игрового экрана
+// (дублирует ui.showScreen из ui 1.0.15 — глубина защиты); ловушка
+// «модалка выбора бота поверх стартовавшей онлайн-партии» исключена.
+// 1.0.6: ГЕЙТ ОТЛАДКИ (только admin): export reauthenticateCurrent(password) —
+// ре-аутентификация ТЕКУЩЕГО пользователя его паролем регистрации
+// (сравнение выполняет Firebase Auth, пароля нет в коде); вызывается
+// xo5-ui.js 1.0.17 при разблокировке Ctrl+Alt+D на боевом хосте.
+// РЕЗЕРВ ИМЁН: window.register() отклоняет RESERVED_NAMES ('admin') —
+// создание админа только вручную в Firebase Authentication.
+// 1.0.7: ВИДИМЫЙ ОТКАЗ ОТМЕНЫ ХОДА: catch транзакции window.undoMove
+// больше не тихий — ui.showTopNotification с причиной (соперник уже
+// сходил / игра завершена / ошибка соединения).
+// 1.0.8: ПАУЗА НЕ СЧИТАЕТСЯ ОТСУТСТВИЕМ: doResumeGame() освежает обе
+// метки playerXLastActivity/playerOLastActivity (документ activity +
+// локальный gameState); listenToGame() при переходе в STATUS_PAUSED
+// гасит nudge-пробник (clearNudgeProbe) и forcedDisconnect.
+// 1.0.9: doResumeGame() ЧЕРЕЗ runTransaction с условием (status paused
+// И оба флага готовности): возобновление идемпотентно и защищено от
+// гонки двух клиентов; сетевой отказ виден (плашка) + автоповтор 3 с
+// (scheduleResumeRetry); расчёт turnStartTime/pausedTotalMs из СВЕЖИХ
+// g.* внутри транзакции (принятый хотфикс fresh-g).
 // 1.0.10: версионный bump принятого fresh-g хотфикса.
 // 1.0.11: СНЯТИЕ ПАУЗЫ БЕЗ ЗАВИСАНИЙ: локальное зеркало флагов сразу
-// после записи; немедленный doResumeGame из pressResume при обоих флагах;
-// сторожевой таймер 2 с; локальный статус playing + плашка сразу после
-// успешной транзакции; видимые плашки на отказ записи готовности.
-// 1.0.12: ПАУЗА И ПЕРЕПОДКЛЮЧЕНИЕ — ЕДИНАЯ МЕХАНИКА ДЛЯ ОБЕИХ РОЛЕЙ:
-// (a) enterApp: игра в статусе paused БОЛЬШЕ не открывается автоматически —
-// оба игрока попадают в лобби (реестр myPausedGameId + наблюдатель);
-// авто-вход только для playing;
-// (b) реестр «моя игра на паузе» (localStorage 'xo5-my-paused-game') +
-// findMyPausedGame() запросом по статусу, если локальные ключи потеряны;
-// (c) наблюдатель startPausedWatch(): пока я НЕ в своей паузной партии
-// (лобби/бот/чужая игра), снапшот ловит флаг готовности соперника и
-// вызывает ui.showResumeRequestModal (модалка «Подожди/Сдаться/Вернуться»;
-// в ui 1.0.26 и старше — fallback-плашка);
-// (d) действия модалки: waitReplyResume (сброс флага соперника + hold-поля
-// resumeHoldBy/Name/At → сопернику плашка «соперник в другой партии»),
-// surrenderPausedGame (сдача ИМЕННО паузной партии), returnToPausedGame
-// (бот/лобби: вход в паузную партию; в чужой онлайн-партии кнопка не даётся);
-// (e) leavePausedToLobby: выход в лобби БЕЗ отмены паузы + наблюдатель;
-// (f) hold-уведомление сопернику в listenToGame (resumeHoldAt свежий).
+// после записи; немедленный doResumeGame из pressResume при обоих
+// флагах; сторожевой таймер 2 с; локальный статус playing + плашка
+// сразу после успешной транзакции; видимые плашки на отказ записи.
+// 1.0.12: ПАУЗА И ПЕРЕПОДКЛЮЧЕНИЕ — ЕДИНАЯ МЕХАНИКА: enterApp не
+// авто-входит в paused (оба игрока в лобби); реестр myPausedGameId +
+// findMyPausedGame() + наблюдатель startPausedWatch(); модалка запроса
+// продолжения (ui.showResumeRequestModal); действия waitReplyResume
+// (сброс флага соперника + hold-поля), surrenderPausedGame,
+// returnToPausedGame, leavePausedToLobby; hold-уведомление сопернику.
+// 1.0.13: ЛЕЧЕНИЕ ГОНКИ ВОЗОБНОВЛЕНИЯ (пара к ui 1.0.27): клиент,
+// проигравший гонку транзакций doResumeGame (NOT_PAUSED), одноразово
+// читает документ activity и зеркалит обе метки в core.gameState —
+// checkOpponentStatus больше не видит устаревшую метку «до паузы»;
+// lastResumeAt ставится и на выигравшей, и на проигравшей стороне —
+// грейс-окно 10 с в ui (getLastResumeAt) глушит плашку отсутствия
+// сразу после возобновления. Мгновенных завершений «соперник не
+// переподключился» после пауз не остаётся.
 // ============================================================
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
 import {
@@ -61,7 +74,7 @@ import * as core from './xo5-core.js';
 import * as ui from './xo5-ui.js';
 import * as bot from './xo5-bot.js';
 // ---------- Версия модуля и регистрация в реестре ----------
-export const MODULE_VERSION = '1.0.12';
+export const MODULE_VERSION = '1.0.13';
 if (typeof window !== 'undefined') {
 window.XO5_VERSIONS = window.XO5_VERSIONS || {};
 window.XO5_VERSIONS.online = MODULE_VERSION;
@@ -207,8 +220,9 @@ let nudgeProbeTimer = null;
 let lastNudgeSeenAt = 0;
 let lastPongedAt = 0;
 let rebuildInProgress = false;
-let resumeRetryTimer = null;      // 1.0.9: автоповтор возобновления
-let resumeBusy = false;           // 1.0.11: защита от двойного клика готовности
+let resumeRetryTimer = null;      // 1.0.9: автоповтор возобновления после сетевого отказа
+let resumeBusy = false;            // 1.0.11: защита от двойного клика готовности
+let lastResumeAt = 0;              // 1.0.13: метка успешного возобновления (грейс ui)
 // 1.0.12: реестр «моя игра на паузе» + наблюдатель за ней
 let myPausedGameId = null;
 let pausedWatchUnsub = null;
@@ -229,6 +243,7 @@ export function getNudgeCooldownUntil() { return nudgeCooldownUntil; }
 export function getOptimisticMove() { return optimisticMove; }
 export function getBanKickActive() { return banKickActive; }
 export function getMyPausedGameId() { return myPausedGameId; } // 1.0.12
+export function getLastResumeAt() { return lastResumeAt; }     // 1.0.13
 // ---------- сохранённые id игр ----------
 export function saveCreatedGameId(gameId) {
 try {
@@ -247,7 +262,7 @@ localStorage.removeItem('myCreatedGameId_persistent');
 export function saveActiveGameId(gameId) { try { localStorage.setItem('myActiveGameId', gameId); } catch (e) {} }
 export function getSavedActiveGameId() { try { return localStorage.getItem('myActiveGameId'); } catch (e) { return null; } }
 export function clearSavedActiveGameId() { try { localStorage.removeItem('myActiveGameId'); } catch (e) {} }
-// ---------- 1.0.12: реестр паузной игры ----------
+// ---------- 1.0.12: реестр паузной игры и наблюдатель ----------
 function setMyPausedRegistry(id) {
 myPausedGameId = id;
 try { localStorage.setItem('xo5-my-paused-game', id); } catch (e) {}
@@ -319,6 +334,22 @@ return best;
 } catch (e) {
 console.warn('[PAUSE-REG] запрос паузных игр недоступен:', e && e.code ? e.code : e);
 return null;
+}
+}
+// ---------- 1.0.13: зеркало меток активности из документа ----------
+// Закрывает окно «устаревшего чтения» у клиента, проигравшего гонку
+// транзакций возобновления: метки берём из activity-документа, куда
+// выигравшая сторона уже записала свежие значения.
+async function mirrorActivityMarks(gameId) {
+try {
+const snap = await getDoc(activityRef(gameId));
+if (snap.exists()) {
+const act = snap.data();
+if (act.playerXLastActivity) core.gameState.playerXLastActivity = act.playerXLastActivity;
+if (act.playerOLastActivity) core.gameState.playerOLastActivity = act.playerOLastActivity;
+}
+} catch (e) {
+console.warn('[RESUME] не удалось прочитать активность для зеркала:', e);
 }
 }
 // ---------- соединение ----------
@@ -735,7 +766,8 @@ return ui.showMessage('auth-error', '\u26A0\uFE0F Для регистрации 
 }
 const nameErr = ui.validateUsername(username, NAME_MAX_REGISTER);
 if (nameErr) return ui.showMessage('auth-error', nameErr + NAME_RULE_HINT);
-// 1.0.6: зарезервированные имена не регистрируются через игру
+// 1.0.6: зарезервированные имена не регистрируются через игру —
+// только ручное создание в Firebase Authentication (admin уже существует)
 if (RESERVED_NAMES.includes(username.toLowerCase())) {
 return ui.showMessage('auth-error', '\u26A0\uFE0F Это имя зарезервировано и выдаётся только вручную администратором.');
 }
@@ -952,6 +984,9 @@ myCreatedSlot = null;
 clearSavedCreatedGameId();
 ui.updateCreateButton();
 };
+// Проблема 3: принудительное закрытие созданной комнаты при входе в чужую игру.
+// Если комната в 'waiting' — удаляем. Если в 'playing' (соперник уже зашёл) —
+// отменяем без результата с endReason 'creator_left'.
 async function forceCloseMyCreatedGame() {
 if (!myCreatedGameId) return;
 const closedId = myCreatedGameId;
@@ -1465,6 +1500,8 @@ if (currentMoveCount > lastKnownMoveCount && game.lastMove) {
 const mySymbol = currentUser.uid === game.playerX ? 'X' : 'O';
 if (core.gameState.moves[game.lastMove] !== mySymbol) {
 const [mx, my] = game.lastMove.split(',').map(Number);
+// v2.0.7: centerOnCell вместо smoothCenterOn — на ПК прицел
+// перемещается на клетку хода соперника (как на телефоне)
 core.centerOnCell(mx, my);
 core.highlightMove(game.lastMove);
 undoUsedThisCycle = false;
@@ -1540,6 +1577,7 @@ if (undoHideTimer) { clearTimeout(undoHideTimer); undoHideTimer = null; }
 undoInfo = null;
 ui.endUndoCountdown();
 }
+// 1.0.7: человекочитаемая причина отказа отмены для верхней плашки
 function undoRejectMessage(reason) {
 if (reason === 'VERSION_MISMATCH' || reason === 'MOVE_NOT_FOUND') return '\u26A0\uFE0F Отмена не выполнена: соперник уже сходил.';
 if (reason === 'NOT_PLAYING' || reason === 'GAME_NOT_FOUND') return '\u26A0\uFE0F Отмена не выполнена: игра уже завершена.';
@@ -1674,6 +1712,7 @@ lastMove: info.prevLastMove, moveVersion: (g.moveVersion || 0) + 1, turnStartTim
 });
 });
 } catch (e) {
+// 1.0.7: отказ больше не тихий — причина видна в верхней плашке
 console.warn('Отмена хода отклонена:', e && e.message ? e.message : e);
 ui.showTopNotification(undoRejectMessage(e && e.message), false);
 expireUndoWindow();
@@ -1871,7 +1910,6 @@ ui.showTopNotification('\u26A0\uFE0F Не удалось отправить от
 window.surrenderPausedGame = async function(btn) {
 const pid = myPausedGameId;
 if (!pid || !currentUser) return;
-const myS = currentUser.uid === (await getDoc(doc(db, 'games', pid)).catch(() => null))?.data?.()?.playerX ? 'X' : null;
 try {
 let outcome = null;
 await runTransaction(db, async (tx) => {
@@ -1890,7 +1928,8 @@ status: STATUS_COMPLETED, winner: winner, endReason: 'surrender', endedAt: now
 outcome = { winner, now, roomName: g.roomName };
 });
 if (outcome) {
-upsertCatalogFromGame(pid, { ...(await getDoc(doc(db, 'games', pid))).data(), id: pid });
+const after = await getDoc(doc(db, 'games', pid));
+if (after.exists()) upsertCatalogFromGame(pid, after.data());
 clearMyPausedRegistry();
 stopPausedWatch();
 if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
@@ -1967,6 +2006,8 @@ console.warn('Не удалось освежить активность при �
 }
 core.gameState.playerXLastActivity = now;
 core.gameState.playerOLastActivity = now;
+// 1.0.13: метка возобновления — ui держит грейс-окно 10 с
+lastResumeAt = Date.now();
 // 1.0.11: локальный статус playing сразу — модалка гаснет без снапшота
 currentGame = {
 ...currentGame,
@@ -1991,7 +2032,13 @@ ui.showTopNotification('\u25B6\uFE0F Игра возобновлена', false);
 } catch (e) {
 const reason = e && e.message ? e.message : String(e);
 console.warn('Не удалось возобновить игру:', reason);
-if (reason !== 'NOT_PAUSED' && reason !== 'NOT_BOTH_READY' && reason !== 'GAME_NOT_FOUND') {
+if (reason === 'NOT_PAUSED') {
+// 1.0.13: гонку выиграл другой клиент — партия УЖЕ playing: берём свежие
+// метки активности из документа и ставим грейс-метку, чтобы
+// checkOpponentStatus не увидел «отсутствие» длиной с паузу
+lastResumeAt = Date.now();
+await mirrorActivityMarks(gameId);
+} else if (reason !== 'NOT_BOTH_READY' && reason !== 'GAME_NOT_FOUND') {
 ui.showTopNotification('\u26A0\uFE0F Не удалось возобновить игру. Повторяем попытку...', false);
 scheduleResumeRetry();
 } else if (reason === 'NOT_BOTH_READY') {
@@ -1999,6 +2046,23 @@ ensureResumeWatchdog();
 }
 }
 }
+// 1.0.11: сторож снятия паузы, пока оба флага готовы (повтор каждые 2 с)
+function ensureResumeWatchdog() {
+if (resumeWatchdogTimer) return;
+resumeWatchdogTimer = setInterval(() => {
+const g = currentGame;
+if (g && g.status === STATUS_PAUSED && g.pauseResumeX && g.pauseResumeO) {
+doResumeGame(Date.now());
+} else {
+stopResumeWatchdog();
+}
+}, 2000);
+}
+function stopResumeWatchdog() {
+if (resumeWatchdogTimer) { clearInterval(resumeWatchdogTimer); resumeWatchdogTimer = null; }
+}
+let resumeWatchdogTimer = null;
+// 1.0.9: автоповтор возобновления после сетевого отказа транзакции
 function scheduleResumeRetry() {
 if (resumeRetryTimer) return;
 resumeRetryTimer = setTimeout(() => {
@@ -2006,10 +2070,6 @@ resumeRetryTimer = null;
 const g = currentGame;
 if (g && g.status === STATUS_PAUSED && g.pauseResumeX && g.pauseResumeO) doResumeGame(Date.now());
 }, 3000);
-}
-// 1.0.12: сторож снятия паузы, пока я НЕ в паузной партии (лобби/бот/Q)
-function ensureResumeWatchdog() {
-/* используется только для текущей партии (см. listenToGame) */
 }
 window.cancelPausedGame = async function(btn) {
 if (!currentGame || !currentGame.id || currentGame.status !== STATUS_PAUSED) return;
@@ -2226,6 +2286,9 @@ const credential = EmailAuthProvider.credential(currentUser.email, password);
 await reauthenticateWithCredential(currentUser, credential);
 }
 // ---------- 1.0.6: ре-аутентификация текущего пользователя (гейт Ctrl+Alt+D) ----------
+// Пароль нигде не хранится: сравнение выполняет Firebase Auth на сервере.
+// Вызывается xo5-ui.js 1.0.17: разблокировка отладки на боевом хосте
+// возможна только для аккаунта admin и только его паролем регистрации.
 export async function reauthenticateCurrent(password) {
 if (!currentUser) throw new Error('auth/no-current-user');
 const credential = EmailAuthProvider.credential(currentUser.email, password);
@@ -2246,6 +2309,7 @@ if (activityListener) { try { activityListener(); } catch (e) {} activityListene
 expireUndoWindow();
 clearNudgeProbe();
 if (resumeRetryTimer) { clearTimeout(resumeRetryTimer); resumeRetryTimer = null; }
+stopResumeWatchdog();
 stopPausedWatch(); // 1.0.12: наблюдатель гасится; реестр сохраняется
 resumeBusy = false;
 undoUsedThisCycle = false;
