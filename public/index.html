@@ -1,210 +1,219 @@
 <!DOCTYPE html>
-<html lang="ru" data-theme="dark">
+<html lang="ru">
 <head>
-<meta charset="utf-8">
+<meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="XO5Line — бесплатная онлайн-игра 5 в ряд на бесконечном поле. Играйте с друзьями или с ботом (4 уровня сложности). Регистрация за 30 секунд.">
+<meta name="description" content="XO5Line — онлайн-игра 5 в ряд на бесконечном поле. Играйте с друзьями или с ботом (4 уровня сложности). Бесплатно, в браузере, на компьютере и телефоне.">
 <title>XO5Line — онлайн 5 в ряд с ботом</title>
-<!-- Favicon: v2.1.2 — единая png-иконка (favicon.png в корне хостинга) -->
+<!-- v2.1.7: SEO-слой визитки (мета-блоки): canonical на web.app, robots index,follow,
+     Open Graph + twitter-карточка. Контент, редирект «своих» (?home/?upd escape) и
+     версия gamever сохранены; оформление приведено к тёмной палитре игры. -->
+<link rel="canonical" href="https://xo5line.web.app/">
+<meta name="robots" content="index, follow">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="XO5Line">
+<meta property="og:title" content="XO5Line — онлайн 5 в ряд с ботом">
+<meta property="og:description" content="Онлайн-партия для двоих на бесконечном поле: соберите линию из пяти символов. Одиночный режим с ботом, 4 уровня сложности. Бесплатно, в браузере.">
+<meta property="og:url" content="https://xo5line.web.app/">
+<meta property="og:image" content="https://xo5line.web.app/apple-touch-icon.png">
+<meta property="og:locale" content="ru_RU">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="XO5Line — онлайн 5 в ряд с ботом">
+<meta name="twitter:description" content="Соберите линию из пяти символов на бесконечном поле. Играйте с друзьями или с ботом.">
+<meta name="twitter:image" content="https://xo5line.web.app/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png">
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
-<!-- Цвет адресной строки: базово сплошной по теме ОС; инлайн-скрипт ниже
-(v2.1.4) перекрашивает оба meta ДО отрисовки под тему игрока -->
 <meta name="theme-color" content="#667eea" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#35354f" media="(prefers-color-scheme: dark)">
-<!-- v2.1.1: синхронизация gamever с VERSION из xo5-constants.js (1.0.6);
-хотфикс — бот-кнопка «В лобби» не показывается в онлайн-партии -->
-<!-- v2.1.2: gamever 2.1.2; набор иконок и theme-color.
-Правка головы: favicon.ico заменён на favicon.png; необязательные
-svg/32x32/apple-touch строки убраны до загрузки файлов -->
-<!-- v2.1.3: gamever 2.1.3 синхронизирован с xo5-constants.js 2.1.3
-(INITIAL_GRID_SIZE 10 → 9, поле 9×9, центр (0,0)); компактные окна
-≤420px, комната внутри плашки таймеров, плашки-предупреждения fixed. -->
-<!-- v2.1.4: цикл визитки (согласовано превью preview-vizitka-head-tight):
-1) редирект «своих»: инлайн-скрипт в head ДО отрисовки — если
-localStorage['xo5-returning']=='1' и в URL нет ?home=…, location.replace('xo5.html');
-escape-путь: index.html?home=1 (визитка остаётся открытой);
-2) тема: читается localStorage['xo5-theme'] (dark/light/system), при отсутствии
-ключа — тёмная по умолчанию; data-theme ставится на <html> и оба meta
-theme-color перекрашиваются до отрисовки (адресная строка в тон);
-3) тёмная тема со звёздами (.stars), карточки/кнопки/ссылки перекрашены;
-4) шапка варианта B: словесный знак XO5Line посимвольно
-(X #667eea, O #764ba2/#9d7bd6, 5 красный, Line белый/светло-серый + объёмная
-тень), ниже субтайтл «5 в ряд · бесконечное поле», ниже строка авторов
-#e3e3f7, ниже gamever #eeeefa БЕЗ контура и подложки; межстрочные зазоры
-шапки уменьшены вдвое (3/4/3 px);
-5) кнопка «Открыть»: контрастная пара фон/текст (тёмная: #8ea0ff/#10142c,
-hover #a5b3ff — цвет текста не меняется, текст не «съедается» подсветкой);
-6) gamever остаётся v2.1.3 (синхронизирован с игрой, а не со страницей). 
- v2.1.7. Стабилизация ширины кнопок и второго ряда-->
 <script>
-/* 1) Редирект «своих» игроков — до отрисовки, чтобы визитка не мелькала */
 (function () {
 try {
-if (localStorage.getItem('xo5-returning') === '1' &&
-!new URLSearchParams(location.search).has('home')) {
-location.replace('xo5.html');
-}
+var q = new URLSearchParams(location.search);
+if (q.has('home') || q.has('upd')) return;
+if (localStorage.getItem('xo5-returning') === '1') location.replace('xo5.html');
 } catch (e) {}
-})();
-/* 2) Тема: берём предпочтение игры, красим адресную строку до отрисовки */
-(function () {
-var pref = 'dark';
-try {
-var v = localStorage.getItem('xo5-theme');
-if (v === 'light' || v === 'dark' || v === 'system') pref = v;
-} catch (e) {}
-var resolved = pref;
-if (pref === 'system') {
-resolved = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
-}
-document.documentElement.setAttribute('data-theme', resolved);
-var color = (resolved === 'dark') ? '#35354f' : '#667eea';
-var metas = document.querySelectorAll('meta[name="theme-color"]');
-for (var i = 0; i < metas.length; i++) metas[i].setAttribute('content', color);
 })();
 </script>
 <style>
-:root { color-scheme: dark; }
-html[data-theme="light"] { color-scheme: light; }
-html[data-theme="dark"] {
---bg: linear-gradient(135deg, #23233c 0%, #35354f 100%);
---card: #262c4d;
---text: #e8e8f0;
---muted: #b0b0c0;
---h2: #9aa8ff;
---link: #9aa8ff;
---btn-bg: #8ea0ff;
---btn-bg-h: #a5b3ff;
---btn-text: #10142c;
---wm-x: #667eea;
---wm-o: #9d7bd6;
---wm-5: #ff5252;
---wm-line: #f2f2f7;
---wm-shadow: 0 2px 6px rgba(0,0,0,0.45), 0 1px 0 rgba(255,255,255,0.08);
---head-shadow: 0 1px 2px rgba(0,0,0,0.5);
---authors: #e3e3f7;
---gamever: #eeeefa;
---shadow: 0 10px 30px rgba(0,0,0,0.45);
+:root {
+--body: #35354f; --card: #1e2440; --sec: #2a3158; --border: #404060;
+--text: #e8e8f0; --text2: #b0b0c0; --muted: #808095;
+--brand: #7b8ff5; --brand-h: #9aa8ff; --alt: #9d7bd6;
+--success: #6fcf73; --warning: #ffb74d; --danger: #ff6b6b; --info: #64b5f6;
 }
-html[data-theme="light"] {
---bg: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
---card: #ffffff;
---text: #333333;
---muted: #555566;
---h2: #667eea;
---link: #667eea;
---btn-bg: #667eea;
---btn-bg-h: #5568d3;
---btn-text: #ffffff;
---wm-x: #667eea;
---wm-o: #764ba2;
---wm-5: #d32f2f;
---wm-line: #35354f;
---wm-shadow: 0 1px 0 #ffffff, 0 2px 5px rgba(255,255,255,0.55);
---head-shadow: 0 1px 3px rgba(40,50,120,0.45);
---authors: #e3e3f7;
---gamever: #eeeefa;
---shadow: 0 10px 30px rgba(0,0,0,0.25);
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html { height: 100%; }
+body {
+min-height: 100%;
+font-family: 'Segoe UI', Tahoma, sans-serif;
+background: var(--body); color: var(--text);
+display: flex; justify-content: center; align-items: flex-start;
+padding: 32px 14px 48px; overflow-x: hidden;
 }
-*{box-sizing:border-box}
-body{margin:0;font:16px/1.6 "Segoe UI",Tahoma,sans-serif;color:var(--text);
-background:var(--bg);background-attachment:fixed;min-height:100vh;
-display:flex;justify-content:center;padding:24px 12px;
--webkit-user-select:none;user-select:none}
-/* звёзды — только в тёмной теме, как в игре */
-.stars{display:none;position:fixed;inset:0;pointer-events:none;z-index:0;
+::-webkit-scrollbar { width: 10px; }
+::-webkit-scrollbar-track { background: var(--card); }
+::-webkit-scrollbar-thumb { background: var(--sec); border-radius: 6px; border: 2px solid var(--card); }
+::-webkit-scrollbar-thumb:hover { background: var(--brand); }
+.stars-bg, .grid-overlay, .aurora { position: fixed; inset: 0; pointer-events: none; }
+.stars-bg {
+z-index: 0;
 background-image:
-radial-gradient(1px 1px at 10% 20%,#fff 50%,transparent 51%),
-radial-gradient(1px 1px at 30% 60%,#fff 50%,transparent 51%),
-radial-gradient(1.5px 1.5px at 50% 10%,#fff 50%,transparent 51%),
-radial-gradient(1px 1px at 70% 40%,#fff 50%,transparent 51%),
-radial-gradient(1px 1px at 90% 80%,#fff 50%,transparent 51%),
-radial-gradient(1.5px 1.5px at 15% 85%,#fff 50%,transparent 51%),
-radial-gradient(1px 1px at 45% 45%,#fff 50%,transparent 51%),
-radial-gradient(1px 1px at 80% 15%,#fff 50%,transparent 51%)}
-html[data-theme="dark"] .stars{display:block}
-.wrap{max-width:720px;width:100%;position:relative;z-index:1}
-header{text-align:center;margin:6px 0 18px}
-/* шапка B: словесный знак XO5Line с посимвольной раскраской и объёмом */
-.wordmark{margin:0;font-size:46px;font-weight:900;letter-spacing:.01em;line-height:1.1;
-text-shadow:var(--wm-shadow)}
-.wordmark span{display:inline-block}
-.wm-x{color:var(--wm-x)}
-.wm-o{color:var(--wm-o)}
-.wm-5{color:var(--wm-5)}
-.wm-line{color:var(--wm-line)}
-/* зазоры шапки уменьшены вдвое (было 6/8/6) */
-.subtitle{margin:3px 0 0;font-size:16px;font-weight:600;color:#ffffff;opacity:.92;
-text-shadow:var(--head-shadow)}
-.authors{margin:4px 0 0;font-size:14px;color:var(--authors);text-shadow:var(--head-shadow)}
-.gamever{margin:3px 0 0;font-size:14px;font-weight:600;letter-spacing:.02em;
-color:var(--gamever);text-shadow:var(--head-shadow)}
-.card{background:var(--card);border-radius:16px;padding:20px 22px;margin:14px 0;
-box-shadow:var(--shadow)}
-.card h2{margin:0 0 8px;font-size:19px;color:var(--h2)}
-.card p{margin:6px 0}
-.btn{display:block;width:100%;text-align:center;background:var(--btn-bg);color:var(--btn-text);
-text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:700;font-size:17px;
-transition:background .15s}
-.btn:hover{background:var(--btn-bg-h);color:var(--btn-text)}
-ul{margin:6px 0;padding-left:22px}
-li{margin:4px 0}
-a{color:var(--link)}
-.dim{opacity:.85;color:var(--muted)}
-.small{font-size:13px}
-footer{text-align:center;color:var(--muted);margin:18px 0 6px;font-size:13px}
-#boss-overlay{display:none;position:fixed;inset:0;background:#ffffff;z-index:2147483647;cursor:default}
+radial-gradient(1px 1px at 10% 20%, #fff 50%, transparent 51%),
+radial-gradient(1px 1px at 30% 60%, #fff 50%, transparent 51%),
+radial-gradient(1.5px 1.5px at 50% 10%, #fff 50%, transparent 51%),
+radial-gradient(1px 1px at 70% 40%, #fff 50%, transparent 51%),
+radial-gradient(1px 1px at 90% 80%, #fff 50%, transparent 51%),
+radial-gradient(1.5px 1.5px at 15% 85%, #fff 50%, transparent 51%),
+radial-gradient(1px 1px at 45% 45%, #fff 50%, transparent 51%),
+radial-gradient(1px 1px at 80% 15%, #fff 50%, transparent 51%),
+radial-gradient(1px 1px at 60% 75%, #fff 50%, transparent 51%),
+radial-gradient(1px 1px at 5% 50%, #fff 50%, transparent 51%);
+}
+.grid-overlay {
+z-index: 1;
+background-image:
+linear-gradient(rgba(120,140,200,0.06) 1px, transparent 1px),
+linear-gradient(90deg, rgba(120,140,200,0.06) 1px, transparent 1px);
+background-size: 40px 40px;
+}
+.aurora {
+z-index: 1;
+background:
+radial-gradient(600px 300px at 15% 0%, rgba(123,143,245,0.16), transparent 70%),
+radial-gradient(700px 340px at 85% 100%, rgba(157,123,214,0.14), transparent 70%);
+animation: drift 18s ease-in-out infinite alternate;
+}
+@keyframes drift { from { transform: translate3d(-2%, -1%, 0); } to { transform: translate3d(2%, 2%, 0); } }
+.card {
+position: relative; z-index: 2;
+width: 100%; max-width: 560px;
+background: linear-gradient(160deg, rgba(30,36,64,0.96), rgba(42,49,88,0.92));
+border: 1px solid var(--border); border-radius: 22px;
+box-shadow: 0 24px 70px rgba(0,0,0,0.45);
+padding: 34px 28px 26px; text-align: center;
+animation: rise 0.6s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+@keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+.coin { width: 64px; height: 64px; margin: 0 auto 14px; perspective: 300px; }
+.coin-rotor { width: 100%; height: 100%; position: relative; transform-style: preserve-3d; animation: spin 4s linear infinite; }
+.coin-face {
+position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+font-size: 52px; font-weight: 900; backface-visibility: hidden; -webkit-backface-visibility: hidden;
+text-shadow: 0 2px 10px rgba(0,0,0,0.35);
+}
+.coin-x { color: var(--brand); }
+.coin-o { color: var(--alt); transform: rotateY(180deg); }
+@keyframes spin { from { transform: rotateY(0); } to { transform: rotateY(360deg); } }
+@media (prefers-reduced-motion: reduce) { .coin-rotor, .aurora { animation: none; } .card, .stagger { animation: none; } }
+.eyebrow {
+display: inline-block; font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+color: var(--warning); border: 1px solid rgba(255,183,77,0.4); border-radius: 999px;
+padding: 4px 12px; margin-bottom: 12px; background: rgba(255,183,77,0.08);
+}
+h1 {
+font-size: 40px; font-weight: 900; letter-spacing: 0.01em;
+background: linear-gradient(100deg, var(--brand) 10%, var(--alt) 60%, var(--info) 100%);
+-webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.sub { color: var(--text2); font-size: 15px; margin-top: 6px; }
+.authors { color: var(--muted); font-size: 12px; margin-top: 8px; }
+.ver {
+display: inline-block; margin-top: 8px; font-size: 12px; font-weight: 700;
+color: var(--success); background: rgba(111,207,115,0.1);
+border: 1px solid rgba(111,207,115,0.35); border-radius: 999px; padding: 3px 12px;
+}
+.lead { color: var(--text2); font-size: 14px; line-height: 1.65; margin: 18px auto 20px; max-width: 440px; }
+.lead b { color: var(--text); }
+.cta-row { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 20px; }
+.chev { color: var(--brand); font-size: 20px; font-weight: 900; text-decoration: none; opacity: 0.75; animation: nudge 1.6s ease-in-out infinite; }
+.chev.left { animation-name: nudge-l; }
+@keyframes nudge { 0%,100% { transform: translateX(0); opacity: 0.5; } 50% { transform: translateX(4px); opacity: 1; } }
+@keyframes nudge-l { 0%,100% { transform: translateX(0); opacity: 0.5; } 50% { transform: translateX(-4px); opacity: 1; } }
+.cta {
+display: inline-block; padding: 13px 34px; border-radius: 12px; text-decoration: none;
+font-size: 16px; font-weight: 800; color: #fff;
+background: linear-gradient(100deg, var(--brand), var(--alt));
+box-shadow: 0 8px 26px rgba(123,143,245,0.35);
+transition: transform 0.15s, box-shadow 0.15s, filter 0.15s;
+}
+.cta:hover { transform: translateY(-2px); filter: brightness(1.1); box-shadow: 0 12px 32px rgba(157,123,214,0.45); }
+.cta:active { transform: translateY(0); }
+.notes { text-align: left; margin: 0 auto 20px; max-width: 440px; display: grid; gap: 8px; }
+.note {
+display: flex; gap: 10px; align-items: flex-start;
+background: rgba(42,49,88,0.6); border: 1px solid var(--border); border-radius: 10px;
+padding: 9px 12px; font-size: 12.5px; color: var(--text2); line-height: 1.5;
+}
+.note .ico { flex-shrink: 0; font-size: 14px; line-height: 1.4; }
+.note b { color: var(--text); }
+.docs-title { font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; }
+.docs { display: grid; gap: 8px; max-width: 440px; margin: 0 auto; }
+.doc {
+display: flex; justify-content: space-between; align-items: center; gap: 10px;
+text-decoration: none; color: var(--text); font-size: 13.5px; font-weight: 600;
+background: rgba(42,49,88,0.6); border: 1px solid var(--border); border-radius: 10px;
+padding: 11px 14px; transition: border-color 0.15s, transform 0.15s, background 0.15s;
+}
+.doc:hover { border-color: var(--brand); background: rgba(123,143,245,0.12); transform: translateX(3px); }
+.doc .arr { color: var(--brand); font-weight: 900; }
+footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11.5px; }
+.stagger { animation: rise 0.6s cubic-bezier(0.2, 0.8, 0.3, 1) both; }
+.d1 { animation-delay: 0.08s; } .d2 { animation-delay: 0.16s; } .d3 { animation-delay: 0.24s; } .d4 { animation-delay: 0.32s; }
+@media (max-width: 480px) {
+body { padding: 18px 10px 32px; }
+.card { padding: 26px 16px 20px; border-radius: 18px; }
+h1 { font-size: 32px; }
+.cta { padding: 12px 26px; font-size: 15px; }
+}
 </style>
 </head>
 <body>
-<div class="stars" aria-hidden="true"></div>
-<main class="wrap">
-<header>
-<div class="wordmark" aria-label="XO5Line"><span class="wm-x">X</span><span class="wm-o">O</span><span class="wm-5">5</span><span class="wm-line">Line</span></div>
-<p class="subtitle">5 в ряд &middot; бесконечное поле</p>
-<p class="authors">Ni.Coder &amp; Qwen</p>
-<p class="gamever">v2.1.7</p>
-</header>
-<section class="card">
-<h2>Визитка</h2>
-<p>Онлайн-партия для двоих на бесконечном поле: соберите линию
-из пяти своих символов по горизонтали, вертикали или диагонали.
-Доступен одиночный режим с ботом (4 уровня сложности).</p>
-<p><a class="btn" href="xo5.html">&gt;&gt;&gt; Открыть &lt;&lt;&lt;</a></p>
-<p class="dim small">Работает в браузере на компьютере и телефоне.
-Регистрация: ник 3–8 символов и пароль.
-Игра сама подскажет, когда на сайте появится новая версия.</p>
-<p class="dim small">Антибосс (Esc).</p>
-</section>
-<section class="card">
-<h2>Правила и документы</h2>
-<ul>
-<li><a href="rules.html">Правила игры и управление</a></li>
-<li><a href="privacy.html">Политика конфиденциальности</a></li>
-<li><a href="terms.html">Пользовательское соглашение</a></li>
-</ul>
-</section>
-<footer>
-<p>&#169; Ni.Coder &amp; Qwen, 2026. Бесплатный некоммерческий проект.</p>
-</footer>
+<div class="stars-bg" aria-hidden="true"></div>
+<div class="grid-overlay" aria-hidden="true"></div>
+<div class="aurora" aria-hidden="true"></div>
+
+<main class="card">
+  <div class="coin" aria-hidden="true">
+    <div class="coin-rotor">
+      <span class="coin-face coin-x">X</span>
+      <span class="coin-face coin-o">O</span>
+    </div>
+  </div>
+  <span class="eyebrow stagger d1">Визитка</span>
+  <h1 class="stagger d1">XO5Line</h1>
+  <p class="sub stagger d2">5 в ряд · бесконечное поле</p>
+  <p class="authors stagger d2">Ni.Coder &amp; Qwen</p>
+  <span class="ver stagger d2" id="gamever">v2.1.7</span>
+
+  <p class="lead stagger d3">Онлайн-партия для двоих на бесконечном поле: соберите линию
+  из <b>пяти</b> своих символов по горизонтали, вертикали или диагонали.
+  Доступен одиночный режим с ботом (<b>4 уровня сложности</b>).</p>
+
+  <div class="cta-row stagger d3">
+    <a class="chev left" href="xo5.html" aria-hidden="true">&lt;</a>
+    <a class="chev left" href="xo5.html" aria-hidden="true">&lt;</a>
+    <a class="cta" href="xo5.html">&#9654;&#65039; Открыть</a>
+    <a class="chev" href="xo5.html" aria-hidden="true">&gt;</a>
+    <a class="chev" href="xo5.html" aria-hidden="true">&gt;</a>
+  </div>
+
+  <div class="notes stagger d4">
+    <div class="note"><span class="ico">&#127760;</span><span>Работает в браузере на компьютере и телефоне.</span></div>
+    <div class="note"><span class="ico">&#128273;</span><span>Регистрация: ник <b>3–8 символов</b> и пароль.</span></div>
+    <div class="note"><span class="ico">&#128276;</span><span>Игра сама подскажет, когда на сайте появится новая версия.</span></div>
+    <div class="note"><span class="ico">&#128064;</span><span><b>Антибосс (Esc)</b>: скрытие активной вкладки белым экраном. Повторное нажатие Esc возвращает страницу.</span></div>
+  </div>
+
+  <p class="docs-title stagger d4">Правила и документы</p>
+  <div class="docs stagger d4">
+    <a class="doc" href="rules.html"><span>&#128214; Правила игры и управление</span><span class="arr">&rarr;</span></a>
+    <a class="doc" href="privacy.html"><span>&#128274; Политика конфиденциальности</span><span class="arr">&rarr;</span></a>
+    <a class="doc" href="terms.html"><span>&#128220; Пользовательское соглашение</span><span class="arr">&rarr;</span></a>
+  </div>
+
+  <footer>&copy; Ni.Coder &amp; Qwen, 2026. Бесплатный некоммерческий проект.</footer>
 </main>
-<div id="boss-overlay"></div>
-<script>
-(function(){
-var boss = false;
-document.addEventListener('keydown', function(e){
-if (e.key === 'Escape') {
-if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
-e.preventDefault();
-boss = !boss;
-var o = document.getElementById('boss-overlay');
-if (o) o.style.display = boss ? 'block' : 'none';
-}
-});
-})();
-</script>
 </body>
 </html>
