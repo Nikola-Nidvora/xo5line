@@ -14,7 +14,7 @@
 // MODULE_VERSION = '1.0.11'
 // ============================================================
 // ---------- Версия и авторство ----------
-export const VERSION = '2.1.6';
+export const VERSION = '2.1.7';
 export const AUTHORS = 'Ni.Coder & Qwen';
 // ---------- Версия модуля и регистрация в реестре ----------
 export const MODULE_VERSION = '1.0.11';
