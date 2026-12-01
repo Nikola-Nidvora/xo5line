@@ -5,9 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="XO5Line — онлайн-игра 5 в ряд на бесконечном поле. Играйте с друзьями или с ботом (4 уровня сложности). Бесплатно, в браузере, на компьютере и телефоне.">
 <title>XO5Line — онлайн 5 в ряд с ботом</title>
-<!-- v2.1.7: SEO-слой визитки (мета-блоки): canonical на web.app, robots index,follow,
-     Open Graph + twitter-карточка. Контент, редирект «своих» (?home/?upd escape) и
-     версия gamever сохранены; оформление приведено к тёмной палитре игры. -->
+<!-- v2.1.6: SEO-слой визитки (мета-блоки): canonical на web.app, robots index,follow,
+     Open Graph + twitter-карточка. Контент, редирект «своих» (?home/?upd escape) сохранены. -->
+<!-- v2.1.7: возврат ЦВЕТНОЙ строки логотипа (X синий, O фиолетовый, 5 красный,
+     Line белый — как в утверждённом превью); gamever синхронизирован с 2.1.7.
+     Остальное бит в бит v2.1.6. -->
 <link rel="canonical" href="https://xo5line.web.app/">
 <meta name="robots" content="index, follow">
 <meta property="og:type" content="website">
@@ -112,11 +114,12 @@ display: inline-block; font-size: 11px; letter-spacing: 0.18em; text-transform: 
 color: var(--warning); border: 1px solid rgba(255,183,77,0.4); border-radius: 999px;
 padding: 4px 12px; margin-bottom: 12px; background: rgba(255,183,77,0.08);
 }
-h1 {
-font-size: 40px; font-weight: 900; letter-spacing: 0.01em;
-background: linear-gradient(100deg, var(--brand) 10%, var(--alt) 60%, var(--info) 100%);
--webkit-background-clip: text; background-clip: text; color: transparent;
-}
+/* v2.1.7: цветная строка логотипа вместо градиента (утверждённое превью) */
+h1.logo-line { font-size: 40px; font-weight: 900; letter-spacing: 0.01em; line-height: 1.1; }
+.logo-x { color: #6479f3; }
+.logo-o { color: #a78bfa; }
+.logo-5 { color: #f56565; }
+.logo-text { color: #f2f2f5; }
 .sub { color: var(--text2); font-size: 15px; margin-top: 6px; }
 .authors { color: var(--muted); font-size: 12px; margin-top: 8px; }
 .ver {
@@ -164,7 +167,7 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--border
 @media (max-width: 480px) {
 body { padding: 18px 10px 32px; }
 .card { padding: 26px 16px 20px; border-radius: 18px; }
-h1 { font-size: 32px; }
+h1.logo-line { font-size: 32px; }
 .cta { padding: 12px 26px; font-size: 15px; }
 }
 </style>
@@ -182,7 +185,7 @@ h1 { font-size: 32px; }
     </div>
   </div>
   <span class="eyebrow stagger d1">Визитка</span>
-  <h1 class="stagger d1">XO5Line</h1>
+  <h1 class="stagger d1 logo-line"><span class="logo-x">X</span><span class="logo-o">O</span><span class="logo-5">5</span><span class="logo-text">Line</span></h1>
   <p class="sub stagger d2">5 в ряд · бесконечное поле</p>
   <p class="authors stagger d2">Ni.Coder &amp; Qwen</p>
   <span class="ver stagger d2" id="gamever">v2.1.7</span>
