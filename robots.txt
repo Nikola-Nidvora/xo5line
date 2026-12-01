@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://xo5line.web.app/sitemap.xml
