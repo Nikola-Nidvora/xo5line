@@ -8,8 +8,13 @@
 <!-- v2.1.6: SEO-слой визитки (мета-блоки): canonical на web.app, robots index,follow,
      Open Graph + twitter-карточка. Контент, редирект «своих» (?home/?upd escape) сохранены. -->
 <!-- v2.1.7: возврат ЦВЕТНОЙ строки логотипа (X синий, O фиолетовый, 5 красный,
-     Line белый — как в утверждённом превью); gamever синхронизирован с 2.1.7.
-     Остальное бит в бит v2.1.6. -->
+     Line белый — как в утверждённом превью); gamever синхронизирован с 2.1.7. -->
+<!-- v2.1.8: две точечные правки по разметке пользователя:
+     1) плашка «Визитка» удалена, заголовок XO5Line поднят к монете X/O
+        (отступ монеты 14px → 6px);
+     2) уголки вокруг кнопки «Открыть» развёрнуты ВНУТРЬ: >> Открыть <<
+        (глифы поменяны местами, классы и анимация уголков сохранены).
+     Остальное бит в бит v2.1.7. -->
 <link rel="canonical" href="https://xo5line.web.app/">
 <meta name="robots" content="index, follow">
 <meta property="og:type" content="website">
@@ -98,7 +103,8 @@ padding: 34px 28px 26px; text-align: center;
 animation: rise 0.6s cubic-bezier(0.2, 0.8, 0.3, 1) both;
 }
 @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
-.coin { width: 64px; height: 64px; margin: 0 auto 14px; perspective: 300px; }
+/* v2.1.8: отступ монеты уменьшен — заголовок поднят к монете X/O */
+.coin { width: 64px; height: 64px; margin: 0 auto 6px; perspective: 300px; }
 .coin-rotor { width: 100%; height: 100%; position: relative; transform-style: preserve-3d; animation: spin 4s linear infinite; }
 .coin-face {
 position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -109,11 +115,6 @@ text-shadow: 0 2px 10px rgba(0,0,0,0.35);
 .coin-o { color: var(--alt); transform: rotateY(180deg); }
 @keyframes spin { from { transform: rotateY(0); } to { transform: rotateY(360deg); } }
 @media (prefers-reduced-motion: reduce) { .coin-rotor, .aurora { animation: none; } .card, .stagger { animation: none; } }
-.eyebrow {
-display: inline-block; font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
-color: var(--warning); border: 1px solid rgba(255,183,77,0.4); border-radius: 999px;
-padding: 4px 12px; margin-bottom: 12px; background: rgba(255,183,77,0.08);
-}
 /* v2.1.7: цветная строка логотипа вместо градиента (утверждённое превью) */
 h1.logo-line { font-size: 40px; font-weight: 900; letter-spacing: 0.01em; line-height: 1.1; }
 .logo-x { color: #6479f3; }
@@ -184,7 +185,6 @@ h1.logo-line { font-size: 32px; }
       <span class="coin-face coin-o">O</span>
     </div>
   </div>
-  <span class="eyebrow stagger d1">Визитка</span>
   <h1 class="stagger d1 logo-line"><span class="logo-x">X</span><span class="logo-o">O</span><span class="logo-5">5</span><span class="logo-text">Line</span></h1>
   <p class="sub stagger d2">5 в ряд · бесконечное поле</p>
   <p class="authors stagger d2">Ni.Coder &amp; Qwen</p>
@@ -195,11 +195,11 @@ h1.logo-line { font-size: 32px; }
   Доступен одиночный режим с ботом (<b>4 уровня сложности</b>).</p>
 
   <div class="cta-row stagger d3">
-    <a class="chev left" href="xo5.html" aria-hidden="true">&lt;</a>
-    <a class="chev left" href="xo5.html" aria-hidden="true">&lt;</a>
+    <a class="chev left" href="xo5.html" aria-hidden="true">&gt;</a>
+    <a class="chev left" href="xo5.html" aria-hidden="true">&gt;</a>
     <a class="cta" href="xo5.html">&#9654;&#65039; Открыть</a>
-    <a class="chev" href="xo5.html" aria-hidden="true">&gt;</a>
-    <a class="chev" href="xo5.html" aria-hidden="true">&gt;</a>
+    <a class="chev" href="xo5.html" aria-hidden="true">&lt;</a>
+    <a class="chev" href="xo5.html" aria-hidden="true">&lt;</a>
   </div>
 
   <div class="notes stagger d4">
