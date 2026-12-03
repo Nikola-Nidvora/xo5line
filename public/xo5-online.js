@@ -42,6 +42,13 @@
 // грейс-окно 10 с в ui (getLastResumeAt) глушит плашку отсутствия
 // сразу после возобновления. Мгновенных завершений «соперник не
 // переподключился» после пауз не остаётся.
+// 1.0.14: HOTFIX — applyGameConfig перенесён в xo5-constants.js
+// (единый источник). Удалены локальные дубли numMin/applyGameConfig,
+// которые пытались переприсвоить импортированные export let и падали
+// с TypeError: Assignment to constant variable; из-за этого конфиг
+// config/app (таймеры, пауза, reconnect, idle-sleep) не применялся,
+// а в консоль писалось ложное «config/app недоступен». Теперь пороги
+// из Firebase применяются, живые связи ES-модулей доносят их до ui/core.
 // ============================================================
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
 import {
@@ -68,13 +75,13 @@ MAX_CATALOG_ROOMS, ORPHAN_CHECK_INTERVAL, ORPHAN_HEAL_THRESHOLD,
 NAME_MAX_REGISTER, NAME_MAX_LOGIN, EMAIL_DOMAIN, NAME_RULE_HINT,
 OTHER, LOBBY_MAIN, LOBBY_WAITING,
 STATUS_WAITING, STATUS_PLAYING, STATUS_PAUSED, STATUS_COMPLETED, STATUS_CANCELLED,
-LOOSER_PHRASES, CANCEL_PHRASES, GAME_CONFIG_DEFAULTS
+LOOSER_PHRASES, CANCEL_PHRASES, applyGameConfig
 } from './xo5-constants.js';
 import * as core from './xo5-core.js';
 import * as ui from './xo5-ui.js';
 import * as bot from './xo5-bot.js';
 // ---------- Версия модуля и регистрация в реестре ----------
-export const MODULE_VERSION = '1.0.13';
+export const MODULE_VERSION = '1.0.14';
 if (typeof window !== 'undefined') {
 window.XO5_VERSIONS = window.XO5_VERSIONS || {};
 window.XO5_VERSIONS.online = MODULE_VERSION;
@@ -102,25 +109,6 @@ console.log('[WARN] Не удалось установить персистен�
 });
 // ---------- удалённый конфиг ----------
 export let lobbyConfig = { staleGameDays: 5 };
-function numMin(v, dflt, min, max) {
-const n = Number(v);
-if (!Number.isFinite(n)) return dflt;
-if (n < min) return min;
-if (n > max) return max;
-return Math.round(n);
-}
-function applyGameConfig(g) {
-const d = GAME_CONFIG_DEFAULTS;
-const autoEnd = numMin(g.turnAutoEndMin, d.turnAutoEndMin, 1, 240);
-const warn = numMin(g.turnWarningMin, d.turnWarningMin, 1, 240);
-TURN_AUTO_END_TIME = autoEnd * 60000;
-TURN_WARNING_TIME = Math.min(warn, Math.max(1, autoEnd - 1)) * 60000;
-WAITING_TIMEOUT = numMin(g.waitingTimeoutMin, d.waitingTimeoutMin, 1, 120) * 60000;
-PLAYING_INACTIVE_TIMEOUT = numMin(g.playingInactiveMin, d.playingInactiveMin, 5, 1440) * 60000;
-PAUSE_MAX_MS = numMin(g.pauseMaxHours, d.pauseMaxHours, 1, 720) * 3600000;
-RECONNECT_TIMEOUT = numMin(g.reconnectMin, d.reconnectMin, 1, 240) * 60000;
-IDLE_SLEEP_TIMEOUT = numMin(g.idleSleepMin, d.idleSleepMin, 1, 120) * 60000;
-}
 export async function loadRemoteConfig() {
 try {
 const snap = await getDoc(doc(db, 'config', 'app'));
