@@ -80,6 +80,16 @@
 // Сама механика паузы не тронута: транзакции, pressResume,
 // doResumeGame, ensureResumeWatchdog, surrenderPausedGame,
 // returnToPausedGame, waitReplyResume — бит в бит 1.0.15.
+// 1.0.17: ИСПРАВЛЕНИЕ КОРНЕВОЙ ПРИЧИНЫ BUG-007. В 1.0.16 функция
+// leavePausedToLobby была объявлена только через window.leavePausedToLobby,
+// но xo5-ui.js (leavePausedToLobbySafe) вызывает её через
+// online.leavePausedToLobby. Так как экспорт отсутствовал, online.
+// leavePausedToLobby был undefined, и кнопка «В лобби» просто
+// переключала экран без cleanupGame() и startPausedWatch(). В результате
+// игра оставалась активной в фоне (плашка «Пауза» в лобби, бот не
+// стартует), а модалка запроса продолжения не появлялась. Теперь
+// leavePausedToLobby экспортируется как модульная функция (и остаётся
+// доступной на window для совместимости).
 // ============================================================
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
 import {
@@ -112,7 +122,7 @@ import * as core from './xo5-core.js';
 import * as ui from './xo5-ui.js';
 import * as bot from './xo5-bot.js';
 // ---------- Версия модуля и регистрация в реестре ----------
-export const MODULE_VERSION = '1.0.16';
+export const MODULE_VERSION = '1.0.17';
 if (typeof window !== 'undefined') {
 window.XO5_VERSIONS = window.XO5_VERSIONS || {};
 window.XO5_VERSIONS.online = MODULE_VERSION;
@@ -330,16 +340,10 @@ if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
 }, (err) => {
 console.warn('[PAUSE-WATCH] подписка недоступна:', err && err.code ? err.code : err);
 });
-// 1.0.16: fallback — принудительное серверное чтение сразу после подписки.
-// Закрывает BUG-007: onSnapshot после cleanupGame иногда отдаёт initial
-// snapshot из локального кэша Firestore (без серверных изменений) и не
-// вызывает callback повторно при pauseResumeX/O=true. getDoc по умолчанию
-// идёт на сервер (source='default'), поэтому даёт свежее состояние
-// немедленно, и модалка показывается сразу, не дожидаясь onSnapshot.
 getDoc(doc(db, 'games', gameId)).then((snap) => {
 if (!snap.exists()) return;
-if (pausedWatchId !== gameId) return; // за это время ушли в другую
-if (currentGame && currentGame.id === gameId) return; // уже в ней
+if (pausedWatchId !== gameId) return;
+if (currentGame && currentGame.id === gameId) return;
 const g = snap.data();
 const myS = currentUser.uid === g.playerX ? 'X' : 'O';
 const oppFlag = myS === 'X' ? !!g.pauseResumeO : !!g.pauseResumeX;
@@ -1894,14 +1898,15 @@ ui.showTopNotification('\u26A0\uFE0F Не удалось отметить гот
 resumeBusy = false;
 }
 };
-window.leavePausedToLobby = async function(btn) {
+export async function leavePausedToLobby(btn) {
 if (!currentGame || !currentGame.id || currentGame.status !== STATUS_PAUSED) return;
 const pid = currentGame.id;
 console.log('[PAUSE-WATCH] leavePausedToLobby pid=' + pid);
 setMyPausedRegistry(pid);
 cleanupGame();
 startPausedWatch(pid);
-};
+}
+window.leavePausedToLobby = leavePausedToLobby;
 window.waitReplyResume = async function(btn) {
 const pid = myPausedGameId;
 if (!pid || !currentUser) return;
