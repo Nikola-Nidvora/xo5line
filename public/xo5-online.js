@@ -49,6 +49,21 @@
 // config/app (таймеры, пауза, reconnect, idle-sleep) не применялся,
 // а в консоль писалось ложное «config/app недоступен». Теперь пороги
 // из Firebase применяются, живые связи ES-модулей доносят их до ui/core.
+// 1.0.15: HOTFIX пауз — две точечные правки.
+//   (a) listenToGame (ветка STATUS_PAUSED): присваивание глобальной
+//   переменной forcedDisconnect = false; заменено на вызов
+//   ui.setForcedDisconnect(false). Переменная объявлена в xo5-ui.js,
+//   не в xo5-online.js; в strict mode ES-модуля прямое присваивание
+//   бросало ReferenceError: forcedDisconnect is not defined и валило
+//   весь onSnapshot-callback. Из-за этого у игрока в паузе не
+//   открывался бот и не работал возврат в игру, а в лобби не
+//   приходило оповещение о запросе продолжения.
+//   (b) doResumeGame (catch): коды failed-precondition и aborted
+//   (транзакция проиграла параллельному коммиту или встроенному
+//   retry SDK) обрабатываются как гонка — так же, как NOT_PAUSED:
+//   ставим lastResumeAt, зеркалим метки активности, гасим watchdog.
+//   Иначе в консоли сыпались failed-precondition и watchdog крутился
+//   вхолостую до прихода свежего onSnapshot.
 // ============================================================
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
 import {
@@ -81,7 +96,7 @@ import * as core from './xo5-core.js';
 import * as ui from './xo5-ui.js';
 import * as bot from './xo5-bot.js';
 // ---------- Версия модуля и регистрация в реестре ----------
-export const MODULE_VERSION = '1.0.14';
+export const MODULE_VERSION = '1.0.15';
 if (typeof window !== 'undefined') {
 window.XO5_VERSIONS = window.XO5_VERSIONS || {};
 window.XO5_VERSIONS.online = MODULE_VERSION;
@@ -1466,7 +1481,7 @@ const oppFlag = myS === 'X' ? !!game.pauseResumeO : !!game.pauseResumeX;
 if (oppFlag && !ui.getLastOppResumeFlag()) ui.playBellSound();
 ui.setLastOppResumeFlag(oppFlag);
 clearNudgeProbe();
-forcedDisconnect = false;
+ui.setForcedDisconnect(false);
 // 1.0.12(f): соперник нажал «Подожди» из другой партии — видимая плашка
 if (game.resumeHoldBy && game.resumeHoldBy !== currentUser.uid && game.resumeHoldAt &&
 (Date.now() - game.resumeHoldAt) < RESUME_HOLD_FRESH_MS && game.resumeHoldAt !== lastHoldSeenAt) {
@@ -2019,12 +2034,21 @@ ui.updatePauseUI();
 ui.showTopNotification('\u25B6\uFE0F Игра возобновлена', false);
 } catch (e) {
 const reason = e && e.message ? e.message : String(e);
+const code = (e && e.code) ? e.code : '';
 console.warn('Не удалось возобновить игру:', reason);
 if (reason === 'NOT_PAUSED') {
 // 1.0.13: гонку выиграл другой клиент — партия УЖЕ playing: берём свежие
 // метки активности из документа и ставим грейс-метку, чтобы
 // checkOpponentStatus не увидел «отсутствие» длиной с паузу
 lastResumeAt = Date.now();
+await mirrorActivityMarks(gameId);
+} else if (code === 'failed-precondition' || code === 'aborted') {
+// 1.0.15: транзакция проиграла параллельному коммиту или встроенному
+// retry SDK — это тоже гонка. Обрабатываем как NOT_PAUSED и гасим
+// watchdog, чтобы он не крутился вхолостую до прихода свежего
+// onSnapshot. Иначе в консоли сыпались failed-precondition.
+lastResumeAt = Date.now();
+stopResumeWatchdog();
 await mirrorActivityMarks(gameId);
 } else if (reason !== 'NOT_BOTH_READY' && reason !== 'GAME_NOT_FOUND') {
 ui.showTopNotification('\u26A0\uFE0F Не удалось возобновить игру. Повторяем попытку...', false);
