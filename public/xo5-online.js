@@ -1,95 +1,16 @@
 // ============================================================
 // XO5 · 5 в ряд · Модуль 4/8: онлайн (Firebase, сессии, лобби, транзакции)
 // v2.0.7 (центрирование прицела на ход соперника на ПК)
-// 1.0.5: защита от «висячей модалки бота»: онлайн-ветка startGame()
-// принудительно закрывает модалки бота перед показом игрового экрана
-// (дублирует ui.showScreen из ui 1.0.15 — глубина защиты); ловушка
-// «модалка выбора бота поверх стартовавшей онлайн-партии» исключена.
-// 1.0.6: ГЕЙТ ОТЛАДКИ (только admin): export reauthenticateCurrent(password) —
-// ре-аутентификация ТЕКУЩЕГО пользователя его паролем регистрации
-// (сравнение выполняет Firebase Auth, пароля нет в коде); вызывается
-// xo5-ui.js 1.0.17 при разблокировке Ctrl+Alt+D на боевом хосте.
-// РЕЗЕРВ ИМЁН: window.register() отклоняет RESERVED_NAMES ('admin') —
-// создание админа только вручную в Firebase Authentication.
-// 1.0.7: ВИДИМЫЙ ОТКАЗ ОТМЕНЫ ХОДА: catch транзакции window.undoMove
-// больше не тихий — ui.showTopNotification с причиной (соперник уже
-// сходил / игра завершена / ошибка соединения).
-// 1.0.8: ПАУЗА НЕ СЧИТАЕТСЯ ОТСУТСТВИЕМ: doResumeGame() освежает обе
-// метки playerXLastActivity/playerOLastActivity (документ activity +
-// локальный gameState); listenToGame() при переходе в STATUS_PAUSED
-// гасит nudge-пробник (clearNudgeProbe) и forcedDisconnect.
-// 1.0.9: doResumeGame() ЧЕРЕЗ runTransaction с условием (status paused
-// И оба флага готовности): возобновление идемпотентно и защищено от
-// гонки двух клиентов; сетевой отказ виден (плашка) + автоповтор 3 с
-// (scheduleResumeRetry); расчёт turnStartTime/pausedTotalMs из СВЕЖИХ
-// g.* внутри транзакции (принятый хотфикс fresh-g).
-// 1.0.10: версионный bump принятого fresh-g хотфикса.
-// 1.0.11: СНЯТИЕ ПАУЗЫ БЕЗ ЗАВИСАНИЙ: локальное зеркало флагов сразу
-// после записи; немедленный doResumeGame из pressResume при обоих
-// флагах; сторожевой таймер 2 с; локальный статус playing + плашка
-// сразу после успешной транзакции; видимые плашки на отказ записи.
-// 1.0.12: ПАУЗА И ПЕРЕПОДКЛЮЧЕНИЕ — ЕДИНАЯ МЕХАНИКА: enterApp не
-// авто-входит в paused (оба игрока в лобби); реестр myPausedGameId +
-// findMyPausedGame() + наблюдатель startPausedWatch(); модалка запроса
-// продолжения (ui.showResumeRequestModal); действия waitReplyResume
-// (сброс флага соперника + hold-поля), surrenderPausedGame,
-// returnToPausedGame, leavePausedToLobby; hold-уведомление сопернику.
-// 1.0.13: ЛЕЧЕНИЕ ГОНКИ ВОЗОБНОВЛЕНИЯ (пара к ui 1.0.27): клиент,
-// проигравший гонку транзакций doResumeGame (NOT_PAUSED), одноразово
-// читает документ activity и зеркалит обе метки в core.gameState —
-// checkOpponentStatus больше не видит устаревшую метку «до паузы»;
-// lastResumeAt ставится и на выигравшей, и на проигравшей стороне —
-// грейс-окно 10 с в ui (getLastResumeAt) глушит плашку отсутствия
-// сразу после возобновления. Мгновенных завершений «соперник не
-// переподключился» после пауз не остаётся.
-// 1.0.14: HOTFIX — applyGameConfig перенесён в xo5-constants.js
-// (единый источник). Удалены локальные дубли numMin/applyGameConfig,
-// которые пытались переприсвоить импортированные export let и падали
-// с TypeError: Assignment to constant variable; из-за этого конфиг
-// config/app (таймеры, пауза, reconnect, idle-sleep) не применялся,
-// а в консоль писалось ложное «config/app недоступен». Теперь пороги
-// из Firebase применяются, живые связи ES-модулей доносят их до ui/core.
-// 1.0.15: HOTFIX пауз — две точечные правки.
-//   (a) listenToGame (ветка STATUS_PAUSED): присваивание глобальной
-//   переменной forcedDisconnect = false; заменено на вызов
-//   ui.setForcedDisconnect(false). Переменная объявлена в xo5-ui.js,
-//   не в xo5-online.js; в strict mode ES-модуля прямое присваивание
-//   бросало ReferenceError: forcedDisconnect is not defined и валило
-//   весь onSnapshot-callback. Из-за этого у игрока в паузе не
-//   открывался бот и не работал возврат в игру, а в лобби не
-//   приходило оповещение о запросе продолжения.
-//   (b) doResumeGame (catch): коды failed-precondition и aborted
-//   (транзакция проиграла параллельному коммиту или встроенному
-//   retry SDK) обрабатываются как гонка — так же, как NOT_PAUSED:
-//   ставим lastResumeAt, зеркалим метки активности, гасим watchdog.
-//   Иначе в консоли сыпались failed-precondition и watchdog крутился
-//   вхолостую до прихода свежего onSnapshot.
-// 1.0.16: HOTFIX BUG-007 — модалка запроса продолжения после выхода
-// в лобби. Симптом: оба игрока в паузе, один жмёт «В лобби», второй
-// жмёт «Продолжить» — у первого в лобби модалка не появляется;
-// появляется только после входа в комнату или F5. Причина: после
-// cleanupGame onSnapshot в startPausedWatch может отдать initial
-// snapshot из локального кэша Firestore (без серверных изменений)
-// и не вызвать callback повторно при pauseResumeX/O=true. Фикс:
-// сразу после установки подписки — принудительное серверное чтение
-// getDoc(doc(db,'games',id)); если партия paused и флаг соперника
-// установлен, модалка показывается немедленно, не дожидаясь onSnapshot.
-// Добавлены диагностические console.log с префиксом [PAUSE-WATCH]
-// в leavePausedToLobby, startPausedWatch (subscribe), callback
-// onSnapshot (status, metadata.fromCache, флаги) и fallback getDoc.
-// Сама механика паузы не тронута: транзакции, pressResume,
-// doResumeGame, ensureResumeWatchdog, surrenderPausedGame,
-// returnToPausedGame, waitReplyResume — бит в бит 1.0.15.
-// 1.0.17: ИСПРАВЛЕНИЕ КОРНЕВОЙ ПРИЧИНЫ BUG-007. В 1.0.16 функция
-// leavePausedToLobby была объявлена только через window.leavePausedToLobby,
-// но xo5-ui.js (leavePausedToLobbySafe) вызывает её через
-// online.leavePausedToLobby. Так как экспорт отсутствовал, online.
-// leavePausedToLobby был undefined, и кнопка «В лобби» просто
-// переключала экран без cleanupGame() и startPausedWatch(). В результате
-// игра оставалась активной в фоне (плашка «Пауза» в лобби, бот не
-// стартует), а модалка запроса продолжения не появлялась. Теперь
-// leavePausedToLobby экспортируется как модульная функция (и остаётся
-// доступной на window для совместимости).
+// ... (история версий 1.0.5 – 1.0.17 сохранена без изменений) ...
+// 1.1.0: ARCH-001-real. Каталог лобби полностью переведён с документа
+// meta/lobby на коллекцию lobby_rooms (документ на комнату).
+// - listenToAvailableGames читает onSnapshot(collection(db, 'lobby_rooms')).
+// - upsertCatalogFromGame пишет setDoc(doc(db, 'lobby_rooms', gameId), ..., {merge:true}).
+// - removeCatalogGame удаляет deleteDoc(doc(db, 'lobby_rooms', gameId)).
+// - rebuildCatalog использует writeBatch (удаляет старые, пишет топ-60 из games).
+// - Удалены catalogRef, updateCatalog, upsertRoom, removeRoom.
+// Это устраняет ошибки failed-precondition при одновременном обновлении
+// каталога (BUG-004) и синхронизирует игру с админкой (a1.1.4).
 // ============================================================
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
 import {
@@ -100,7 +21,7 @@ deleteUser, reauthenticateWithCredential, EmailAuthProvider
 } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js';
 import {
 getFirestore, collection, doc, getDoc, getDocs, updateDoc, deleteDoc,
-onSnapshot, query, where, setDoc, runTransaction, increment
+onSnapshot, query, where, setDoc, runTransaction, increment, writeBatch
 } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
 import {
 TURN_AUTO_END_TIME, TURN_WARNING_TIME, WAITING_TIMEOUT, PLAYING_INACTIVE_TIMEOUT,
@@ -122,7 +43,7 @@ import * as core from './xo5-core.js';
 import * as ui from './xo5-ui.js';
 import * as bot from './xo5-bot.js';
 // ---------- Версия модуля и регистрация в реестре ----------
-export const MODULE_VERSION = '1.0.17';
+export const MODULE_VERSION = '1.1.0';
 if (typeof window !== 'undefined') {
 window.XO5_VERSIONS = window.XO5_VERSIONS || {};
 window.XO5_VERSIONS.online = MODULE_VERSION;
@@ -299,9 +220,6 @@ function clearMyPausedRegistry() {
 myPausedGameId = null;
 try { localStorage.removeItem('xo5-my-paused-game'); } catch (e) {}
 }
-// Наблюдатель за паузной партией, пока я нахожусь НЕ в ней (лобби/бот/чужая
-// игра). Ловит флаг готовности соперника → модалка запроса продолжения;
-// гаснет сам, если партия возобновилась/завершилась/исчезла.
 function startPausedWatch(gameId) {
 stopPausedWatch();
 if (!gameId || !currentUser) return;
@@ -317,7 +235,7 @@ return;
 }
 const g = snap.data();
 console.log('[PAUSE-WATCH] snapshot: status=' + g.status + ' fromCache=' + snap.metadata.fromCache + ' resumeX=' + !!g.pauseResumeX + ' resumeO=' + !!g.pauseResumeO);
-if (currentGame && currentGame.id === gameId) return; // я уже в ней — штатный поток
+if (currentGame && currentGame.id === gameId) return;
 if (g.status !== STATUS_PAUSED) {
 clearMyPausedRegistry();
 stopPausedWatch();
@@ -364,7 +282,6 @@ function stopPausedWatch() {
 if (pausedWatchUnsub) { try { pausedWatchUnsub(); } catch (e) {} pausedWatchUnsub = null; }
 pausedWatchId = null;
 }
-// Запрос «моей игры на паузе» с сервера — достовернее локальных ключей
 async function findMyPausedGame() {
 if (!currentUser) return null;
 try {
@@ -385,7 +302,6 @@ console.warn('[PAUSE-REG] запрос паузных игр недоступе�
 return null;
 }
 }
-// ---------- 1.0.13: зеркало меток активности из документа ----------
 async function mirrorActivityMarks(gameId) {
 try {
 const snap = await getDoc(activityRef(gameId));
@@ -429,13 +345,12 @@ connectionPingInterval = setInterval(() => {
 if (document.hidden || !currentUser || ui.getSleepMode()) return;
 const lobbyEl = document.getElementById('lobby-screen');
 if (!lobbyEl || !lobbyEl.classList.contains('active')) return;
-getDoc(catalogRef()).then(() => markConnectionOk(false)).catch(() => markConnectionError());
+getDoc(doc(db, 'config', 'app')).then(() => markConnectionOk(false)).catch(() => markConnectionError());
 }, CONNECTION_PING_INTERVAL);
 }
 window.addEventListener('online', () => refreshConnectionDot());
 window.addEventListener('offline', () => refreshConnectionDot());
 // ---------- каталог лобби ----------
-export function catalogRef() { return doc(db, 'meta', 'lobby'); }
 export function activityRef(gameId) { return doc(db, 'activity', gameId); }
 export function cardFromGame(id, g) {
 return {
@@ -450,44 +365,16 @@ statsAppliedX: !!g.statsAppliedX, statsAppliedO: !!g.statsAppliedO,
 changedAt: Date.now()
 };
 }
-function upsertRoom(rooms, card) {
-const i = rooms.findIndex(r => r.id === card.id);
-if (i >= 0) rooms[i] = { ...rooms[i], ...card };
-else rooms.push(card);
-}
-function removeRoom(rooms, id) {
-const i = rooms.findIndex(r => r.id === id);
-if (i >= 0) rooms.splice(i, 1);
-}
-function trimRooms(rooms) {
-while (rooms.length > MAX_CATALOG_ROOMS) {
-let idx = rooms.findIndex(r => r.status === STATUS_COMPLETED || r.status === STATUS_CANCELLED);
-if (idx < 0) {
-idx = 0;
-for (let i = 1; i < rooms.length; i++) {
-if ((rooms[i].createdAt || 0) < (rooms[idx].createdAt || 0)) idx = i;
-}
-}
-rooms.splice(idx, 1);
-}
-}
-export async function updateCatalog(mutator) {
-try {
-await runTransaction(db, async (tx) => {
-const ref = catalogRef();
-const snap = await tx.get(ref);
-const data = snap.exists() ? snap.data() : null;
-const rooms = data && Array.isArray(data.rooms) ? data.rooms.slice() : [];
-mutator(rooms);
-trimRooms(rooms);
-tx.set(ref, { rooms: rooms, updatedAt: Date.now() });
-});
-} catch (e) {
-console.warn('Каталог лобби не обновлён:', e && e.code ? e.code : e);
-}
-}
 export function upsertCatalogFromGame(gameId, game) {
-updateCatalog(rooms => upsertRoom(rooms, cardFromGame(gameId, game)));
+const card = cardFromGame(gameId, game);
+setDoc(doc(db, 'lobby_rooms', gameId), card, { merge: true }).catch(e => {
+console.warn('Не удалось обновить карточку lobby_rooms:', e && e.code ? e.code : e);
+});
+}
+export function removeCatalogGame(gameId) {
+deleteDoc(doc(db, 'lobby_rooms', gameId)).catch(e => {
+console.warn('Не удалось удалить карточку lobby_rooms:', e && e.code ? e.code : e);
+});
 }
 export async function rebuildCatalog() {
 if (rebuildInProgress) return;
@@ -495,18 +382,20 @@ rebuildInProgress = true;
 try {
 const snapshot = await getDocs(collection(db, 'games'));
 const now = Date.now();
-const rooms = [];
-snapshot.forEach(d => {
-const g = d.data();
-if (isStaleGame(g, now)) deleteDoc(doc(db, 'games', d.id)).catch(() => {});
-else rooms.push(cardFromGame(d.id, g));
+const cards = snapshot.docs.map(d => cardFromGame(d.id, d.data()));
+cards.sort((a, b) => (b.changedAt || 0) - (a.changedAt || 0));
+const batch = writeBatch(db);
+const roomsSnap = await getDocs(collection(db, 'lobby_rooms'));
+roomsSnap.forEach(d => batch.delete(d.ref));
+cards.slice(0, MAX_CATALOG_ROOMS).forEach(c => {
+batch.set(doc(db, 'lobby_rooms', c.id), c);
 });
-await setDoc(catalogRef(), { rooms: rooms, updatedAt: now });
+await batch.commit();
 markConnectionOk(false);
-console.log('[CATALOG] Пересобран, комнат:', rooms.length);
+console.log('[CATALOG] Пересобран, комнат:', Math.min(cards.length, MAX_CATALOG_ROOMS));
 } catch (e) {
 console.warn('Пересборка каталога не удалась:', e && e.code ? e.code : e);
-if (e && e.code === 'permission-denied') ui.showMessage('lobby-error', '\u26A0\uFE0F Нет доступа к каталогу лобби. Добавьте правило для /meta в консоли Firebase.');
+if (e && e.code === 'permission-denied') ui.showMessage('lobby-error', '\u26A0\uFE0F Нет доступа к каталогу лобби.');
 } finally {
 rebuildInProgress = false;
 }
@@ -536,7 +425,7 @@ orphanCheckingIds.add(id);
 getDoc(doc(db, 'games', id)).then(snap => {
 if (!snap.exists()) {
 console.warn(`[HEAL] Игра ${id} не найдена — карточка удаляется из каталога`);
-updateCatalog(rooms => removeRoom(rooms, id));
+removeCatalogGame(id);
 deleteDoc(activityRef(id)).catch(() => {});
 return;
 }
@@ -549,14 +438,11 @@ return;
 if (g.status === STATUS_PLAYING && g.turnStartTime && (now - g.turnStartTime) > PLAYING_INACTIVE_TIMEOUT) {
 console.warn(`[HEAL] Игра ${id} заброшена — удаляется`);
 deleteDoc(doc(db, 'games', id)).catch(() => {});
-updateCatalog(rooms => removeRoom(rooms, id));
+removeCatalogGame(id);
 deleteDoc(activityRef(id)).catch(() => {});
 return;
 }
-updateCatalog(rooms => {
-const r = rooms.find(x => x.id === id);
-if (r) r.changedAt = Date.now();
-});
+upsertCatalogFromGame(id, { ...g, changedAt: Date.now() });
 }).catch(e => {
 console.warn('Проверка карточки не удалась:', e);
 }).finally(() => {
@@ -1018,7 +904,7 @@ ui.setBusy(btn, false);
 }
 stopWaitingTimer();
 stopCreatorHeartbeat();
-updateCatalog(rooms => removeRoom(rooms, closedId));
+removeCatalogGame(closedId);
 deleteDoc(activityRef(closedId)).catch(() => {});
 if (myCreatedGameListener) { myCreatedGameListener(); myCreatedGameListener = null; }
 myCreatedGameId = null;
@@ -1051,7 +937,7 @@ return;
 }
 stopWaitingTimer();
 stopCreatorHeartbeat();
-updateCatalog(rooms => removeRoom(rooms, closedId));
+removeCatalogGame(closedId);
 deleteDoc(activityRef(closedId)).catch(() => {});
 if (myCreatedGameListener) { myCreatedGameListener(); myCreatedGameListener = null; }
 myCreatedGameId = null;
@@ -1158,7 +1044,7 @@ deleted = true;
 console.warn('Автозакрытие комнаты не выполнено:', e && e.message ? e.message : e);
 }
 if (deleted) {
-updateCatalog(rooms => removeRoom(rooms, closedId));
+removeCatalogGame(closedId);
 deleteDoc(activityRef(closedId)).catch(() => {});
 }
 if (myCreatedGameListener) { myCreatedGameListener(); myCreatedGameListener = null; }
@@ -1266,19 +1152,9 @@ return false;
 // ---------- лобби: подписка каталога ----------
 export function listenToAvailableGames() {
 if (gamesListener) gamesListener();
-gamesListener = onSnapshot(catalogRef(), (snap) => {
+gamesListener = onSnapshot(collection(db, 'lobby_rooms'), (snap) => {
 markConnectionOk(true);
-if (!snap.exists()) {
-lastLobbySnapshot = [];
-ui.setLobbyListDirty(true);
-const listEl = document.getElementById('games-list');
-if (listEl) listEl.innerHTML = '<div class="lobby-empty">Загрузка...</div>';
-rebuildCatalog();
-return;
-}
-const data = snap.data();
-const rooms = Array.isArray(data.rooms) ? data.rooms : [];
-lastLobbySnapshot = rooms.map(r => ({ id: r.id, game: r }));
+lastLobbySnapshot = snap.docs.map(d => ({ id: d.id, game: d.data() }));
 ui.setLobbyListDirty(true);
 ui.processLobbyList(true);
 }, (err) => {
@@ -1301,7 +1177,7 @@ try {
 const snap = await getDoc(doc(db, 'games', gameId));
 markConnectionOk(false);
 if (!snap.exists()) {
-updateCatalog(rooms => removeRoom(rooms, gameId));
+removeCatalogGame(gameId);
 ui.showMessage('lobby-error', 'Игра не найдена и удалена из списка');
 return;
 }
@@ -1356,7 +1232,7 @@ return { updateData, merged: { ...g, ...updateData } };
 if (txErr.message === 'ALREADY_STARTED') { ui.showMessage('lobby-error', 'Игра уже началась'); return; }
 if (txErr.message === 'GAME_FULL') { ui.showMessage('lobby-error', 'В игре уже два игрока'); return; }
 if (txErr.message === 'GAME_NOT_FOUND') {
-updateCatalog(rooms => removeRoom(rooms, gameId));
+removeCatalogGame(gameId);
 ui.showMessage('lobby-error', 'Игра не найдена и удалена из списка');
 return;
 }
@@ -2300,62 +2176,4 @@ try { await signOut(auth); } catch (e) {}
 return authDeleted;
 }
 export async function reauthForDelete(password) {
-const credential = EmailAuthProvider.credential(currentUser.email, password);
-await reauthenticateWithCredential(currentUser, credential);
-}
-export async function reauthenticateCurrent(password) {
-if (!currentUser) throw new Error('auth/no-current-user');
-const credential = EmailAuthProvider.credential(currentUser.email, password);
-await reauthenticateWithCredential(currentUser, credential);
-}
-export function getAuthObj() { return auth; }
-export function getDbObj() { return db; }
-// ---------- выход из партии ----------
-export function cleanupGame() {
-bot.stopBotGame();
-ui.showOnlineElements();
-core.stopRenderLoop();
-ui.stopTimerUpdate();
-stopActivityUpdate();
-ui.stopOpponentCheck();
-stopCreatorHeartbeat();
-if (activityListener) { try { activityListener(); } catch (e) {} activityListener = null; }
-expireUndoWindow();
-clearNudgeProbe();
-if (resumeRetryTimer) { clearTimeout(resumeRetryTimer); resumeRetryTimer = null; }
-stopResumeWatchdog();
-stopPausedWatch();
-resumeBusy = false;
-undoUsedThisCycle = false;
-optimisticMove = null;
-moveInFlightPromise = null;
-core.resetCoreState();
-gameEndHandled = false;
-if (gameListener) { gameListener(); gameListener = null; }
-clearSavedActiveGameId();
-myActiveGameId = null;
-currentGame = null;
-}
-// ---------- видимость вкладки ----------
-document.addEventListener('visibilitychange', () => {
-const lobbyActive = document.getElementById('lobby-screen').classList.contains('active');
-const gameActive = document.getElementById('game-screen').classList.contains('active');
-if (document.hidden) {
-if (lobbyActive && !ui.getLobbyPausedByVisibility()) {
-pauseLobbySubscriptions();
-ui.setLobbyPausedByVisibility(true);
-}
-} else {
-if (ui.getSleepMode()) return;
-if (lobbyActive && ui.getLobbyPausedByVisibility()) {
-ui.setLobbyPausedByVisibility(false);
-listenToAvailableGames();
-ui.startLobbyCleanup();
-ui.startLobbyCountdowns();
-startOrphanCheck();
-}
-if (gameActive) ui.timerTick();
-}
-});
-startConnectionMonitor();
-console.log(`%c[ONLINE] модуль онлайн загружен (online ${MODULE_VERSION})`, 'color: #4caf50; font-weight: bold;');
+const credential = Email

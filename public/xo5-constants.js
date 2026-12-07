@@ -11,13 +11,15 @@
 // v2.1.3: INITIAL_GRID_SIZE 10 → 9 — начальное поле 9×9
 // (центрирование по центральной клетке (0,0)); синхронно с
 // xo5-bot.js 1.0.9 (initBoard −4..4).
-// MODULE_VERSION = '1.0.11'
+// v2.2.0: ARCH-001-real. Глобальное повышение версии в связи с
+// переводом каталога лобби с meta/lobby на lobby_rooms.
+// MODULE_VERSION = '1.0.12'
 // ============================================================
 // ---------- Версия и авторство ----------
-export const VERSION = '2.1.7';
+export const VERSION = '2.2.0';
 export const AUTHORS = 'Ni.Coder & Qwen';
 // ---------- Версия модуля и регистрация в реестре ----------
-export const MODULE_VERSION = '1.0.11';
+export const MODULE_VERSION = '1.0.12';
 if (typeof window !== 'undefined') {
 window.XO5_VERSIONS = window.XO5_VERSIONS || {};
 window.XO5_VERSIONS.constants = MODULE_VERSION;
@@ -139,8 +141,6 @@ if (n < min) return min;
 if (n > max) return max;
 return Math.round(n);
 }
-// Применяет пороги из удалённого конфига; мутирует export let-значения,
-// импортёры видят обновления через живые связи ES-модулей.
 export function applyGameConfig(g) {
 const d = GAME_CONFIG_DEFAULTS;
 const autoEnd = numMin(g.turnAutoEndMin, d.turnAutoEndMin, 1, 240);
