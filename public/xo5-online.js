@@ -2176,4 +2176,62 @@ try { await signOut(auth); } catch (e) {}
 return authDeleted;
 }
 export async function reauthForDelete(password) {
-const credential = Email
+const credential = EmailAuthProvider.credential(currentUser.email, password);
+await reauthenticateWithCredential(currentUser, credential);
+}
+export async function reauthenticateCurrent(password) {
+if (!currentUser) throw new Error('auth/no-current-user');
+const credential = EmailAuthProvider.credential(currentUser.email, password);
+await reauthenticateWithCredential(currentUser, credential);
+}
+export function getAuthObj() { return auth; }
+export function getDbObj() { return db; }
+// ---------- выход из партии ----------
+export function cleanupGame() {
+bot.stopBotGame();
+ui.showOnlineElements();
+core.stopRenderLoop();
+ui.stopTimerUpdate();
+stopActivityUpdate();
+ui.stopOpponentCheck();
+stopCreatorHeartbeat();
+if (activityListener) { try { activityListener(); } catch (e) {} activityListener = null; }
+expireUndoWindow();
+clearNudgeProbe();
+if (resumeRetryTimer) { clearTimeout(resumeRetryTimer); resumeRetryTimer = null; }
+stopResumeWatchdog();
+stopPausedWatch();
+resumeBusy = false;
+undoUsedThisCycle = false;
+optimisticMove = null;
+moveInFlightPromise = null;
+core.resetCoreState();
+gameEndHandled = false;
+if (gameListener) { gameListener(); gameListener = null; }
+clearSavedActiveGameId();
+myActiveGameId = null;
+currentGame = null;
+}
+// ---------- видимость вкладки ----------
+document.addEventListener('visibilitychange', () => {
+const lobbyActive = document.getElementById('lobby-screen').classList.contains('active');
+const gameActive = document.getElementById('game-screen').classList.contains('active');
+if (document.hidden) {
+if (lobbyActive && !ui.getLobbyPausedByVisibility()) {
+pauseLobbySubscriptions();
+ui.setLobbyPausedByVisibility(true);
+}
+} else {
+if (ui.getSleepMode()) return;
+if (lobbyActive && ui.getLobbyPausedByVisibility()) {
+ui.setLobbyPausedByVisibility(false);
+listenToAvailableGames();
+ui.startLobbyCleanup();
+ui.startLobbyCountdowns();
+startOrphanCheck();
+}
+if (gameActive) ui.timerTick();
+}
+});
+startConnectionMonitor();
+console.log(`%c[ONLINE] модуль онлайн загружен (online ${MODULE_VERSION})`, 'color: #4caf50; font-weight: bold;');
