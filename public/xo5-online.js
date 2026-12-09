@@ -11,6 +11,8 @@
 // - Удалены catalogRef, updateCatalog, upsertRoom, removeRoom.
 // Это устраняет ошибки failed-precondition при одновременном обновлении
 // каталога (BUG-004) и синхронизирует игру с админкой (a1.1.4).
+//1.1.0 Этот фикс переделывает startPausedWatch, чтобы он слушал всю коллекцию игр на паузе, а не один документ. 
+//
 // ============================================================
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
 import {
@@ -43,7 +45,7 @@ import * as core from './xo5-core.js';
 import * as ui from './xo5-ui.js';
 import * as bot from './xo5-bot.js';
 // ---------- Версия модуля и регистрация в реестре ----------
-export const MODULE_VERSION = '1.1.0';
+export const MODULE_VERSION = '1.1.1';
 if (typeof window !== 'undefined') {
 window.XO5_VERSIONS = window.XO5_VERSIONS || {};
 window.XO5_VERSIONS.online = MODULE_VERSION;
@@ -222,61 +224,46 @@ try { localStorage.removeItem('xo5-my-paused-game'); } catch (e) {}
 }
 function startPausedWatch(gameId) {
 stopPausedWatch();
-if (!gameId || !currentUser) return;
-pausedWatchId = gameId;
-console.log('[PAUSE-WATCH] subscribe gameId=' + gameId);
-pausedWatchUnsub = onSnapshot(doc(db, 'games', gameId), (snap) => {
-if (!snap.exists()) {
-console.log('[PAUSE-WATCH] snapshot: not exists');
-clearMyPausedRegistry();
-stopPausedWatch();
-if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
-return;
-}
-const g = snap.data();
-console.log('[PAUSE-WATCH] snapshot: status=' + g.status + ' fromCache=' + snap.metadata.fromCache + ' resumeX=' + !!g.pauseResumeX + ' resumeO=' + !!g.pauseResumeO);
-if (currentGame && currentGame.id === gameId) return;
-if (g.status !== STATUS_PAUSED) {
-clearMyPausedRegistry();
-stopPausedWatch();
-if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
-return;
-}
-setMyPausedRegistry(gameId);
-const myS = currentUser.uid === g.playerX ? 'X' : 'O';
-const oppFlag = myS === 'X' ? !!g.pauseResumeO : !!g.pauseResumeX;
-const oppName = myS === 'X' ? g.playerOName : g.playerXName;
-if (oppFlag) {
-if (ui.showResumeRequestModal) {
-ui.showResumeRequestModal({ gameId: gameId, roomName: g.roomName || '???', opponentName: oppName || 'соперник' });
-} else {
-ui.showTopNotification(`\u23F8\uFE0F Игрок ${oppName || 'соперник'} предлагает продолжить игру ${g.roomName || '???'}. Войдите в неё из лобби.`, false);
-}
-} else {
-if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
-}
+if (!currentUser) return;
+console.log('[PAUSE-WATCH] subscribe to all paused games');
+const q = query(collection(db, 'games'), where('status', '==', STATUS_PAUSED));
+pausedWatchUnsub = onSnapshot(q, (snap) => {
+  if (snap.empty) {
+    clearMyPausedRegistry();
+    if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
+    return;
+  }
+  
+  let activePausedGame = null;
+  snap.docs.forEach(d => {
+    const g = d.data();
+    const isMyGame = g.playerX === currentUser.uid || g.playerO === currentUser.uid;
+    if (isMyGame) {
+      const myS = currentUser.uid === g.playerX ? 'X' : 'O';
+      const oppFlag = myS === 'X' ? !!g.pauseResumeO : !!g.pauseResumeX;
+      if (oppFlag) {
+        activePausedGame = { id: d.id, game: g };
+      }
+    }
+  });
+
+  if (activePausedGame) {
+    const g = activePausedGame.game;
+    setMyPausedRegistry(activePausedGame.id);
+    const myS = currentUser.uid === g.playerX ? 'X' : 'O';
+    const oppName = myS === 'X' ? g.playerOName : g.playerXName;
+    if (ui.showResumeRequestModal) {
+      ui.showResumeRequestModal({ gameId: activePausedGame.id, roomName: g.roomName || '???', opponentName: oppName || 'соперник' });
+    } else {
+      ui.showTopNotification(`\u23F8\uFE0F Игрок ${oppName || 'соперник'} предлагает продолжить игру ${g.roomName || '???'}. Войдите в неё из лобби.`, false);
+    }
+  } else {
+    if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
+  }
 }, (err) => {
-console.warn('[PAUSE-WATCH] подписка недоступна:', err && err.code ? err.code : err);
+  console.warn('[PAUSE-WATCH] подписка недоступна:', err && err.code ? err.code : err);
 });
-getDoc(doc(db, 'games', gameId)).then((snap) => {
-if (!snap.exists()) return;
-if (pausedWatchId !== gameId) return;
-if (currentGame && currentGame.id === gameId) return;
-const g = snap.data();
-const myS = currentUser.uid === g.playerX ? 'X' : 'O';
-const oppFlag = myS === 'X' ? !!g.pauseResumeO : !!g.pauseResumeX;
-console.log('[PAUSE-WATCH] fallback getDoc: status=' + g.status + ' fromCache=' + snap.metadata.fromCache + ' oppFlag=' + oppFlag);
-if (g.status !== STATUS_PAUSED) return;
-if (!oppFlag) return;
-const oppName = myS === 'X' ? g.playerOName : g.playerXName;
-if (ui.showResumeRequestModal) {
-ui.showResumeRequestModal({ gameId: gameId, roomName: g.roomName || '???', opponentName: oppName || 'соперник' });
-} else {
-ui.showTopNotification(`\u23F8\uFE0F Игрок ${oppName || 'соперник'} предлагает продолжить игру ${g.roomName || '???'}. Войдите в неё из лобби.`, false);
-}
-}).catch((e) => {
-console.warn('[PAUSE-WATCH] fallback getDoc:', e && e.code ? e.code : e);
-});
+// Fallback getDoc больше не нужен, так как query отдает свежие данные
 }
 function stopPausedWatch() {
 if (pausedWatchUnsub) { try { pausedWatchUnsub(); } catch (e) {} pausedWatchUnsub = null; }
