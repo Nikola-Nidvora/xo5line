@@ -1,18 +1,11 @@
 // ============================================================
 // XO5 · 5 в ряд · Модуль 4/8: онлайн (Firebase, сессии, лобби, транзакции)
-// v2.0.7 (центрирование прицела на ход соперника на ПК)
-// ... (история версий 1.0.5 – 1.0.17 сохранена без изменений) ...
-// 1.1.0: ARCH-001-real. Каталог лобби полностью переведён с документа
-// meta/lobby на коллекцию lobby_rooms (документ на комнату).
-// - listenToAvailableGames читает onSnapshot(collection(db, 'lobby_rooms')).
-// - upsertCatalogFromGame пишет setDoc(doc(db, 'lobby_rooms', gameId), ..., {merge:true}).
-// - removeCatalogGame удаляет deleteDoc(doc(db, 'lobby_rooms', gameId)).
-// - rebuildCatalog использует writeBatch (удаляет старые, пишет топ-60 из games).
-// - Удалены catalogRef, updateCatalog, upsertRoom, removeRoom.
-// Это устраняет ошибки failed-precondition при одновременном обновлении
-// каталога (BUG-004) и синхронизирует игру с админкой (a1.1.4).
-//1.1.0 Этот фикс переделывает startPausedWatch, чтобы он слушал всю коллекцию игр на паузе, а не один документ. 
-//
+// ... (история версий 1.0.5 – 1.1.0 сохранена без изменений) ...
+// 1.1.1: HOTFIX-005. Устранена гонка при множественных паузах.
+// - startPausedWatch теперь слушает всю коллекцию games на статус paused.
+// - waitReplyResume и surrenderPausedGame передают pid в ui.hideResumeRequestModal.
+// - surrenderPausedGame больше не вызывает stopPausedWatch, чтобы
+//   не убивать наблюдатель за другими паузами.
 // ============================================================
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
 import {
@@ -44,17 +37,13 @@ LOOSER_PHRASES, CANCEL_PHRASES, applyGameConfig
 import * as core from './xo5-core.js';
 import * as ui from './xo5-ui.js';
 import * as bot from './xo5-bot.js';
-// ---------- Версия модуля и регистрация в реестре ----------
 export const MODULE_VERSION = '1.1.1';
 if (typeof window !== 'undefined') {
 window.XO5_VERSIONS = window.XO5_VERSIONS || {};
 window.XO5_VERSIONS.online = MODULE_VERSION;
 }
-// ---------- 1.0.6: зарезервированные имена (создание только вручную в Firebase) ----------
 const RESERVED_NAMES = ['admin'];
-// ---------- 1.0.12: свежесть hold-уведомления («Подожди»), мс ----------
 const RESUME_HOLD_FRESH_MS = 10 * 60 * 1000;
-// ---------- Firebase ----------
 const firebaseConfig = {
 apiKey: "AIzaSyBErGlVe3j1IIPYiBGz2TAJxr96uV1Nff0",
 authDomain: "xo5line.firebaseapp.com",
@@ -71,7 +60,6 @@ console.log('%c[OK] Сессия будет сохраняться после з
 }).catch((error) => {
 console.log('[WARN] Не удалось установить персистентность:', error);
 });
-// ---------- удалённый конфиг ----------
 export let lobbyConfig = { staleGameDays: 5 };
 export async function loadRemoteConfig() {
 try {
@@ -108,7 +96,6 @@ if (a < b) return false;
 }
 return false;
 }
-// ---------- идентификаторы сессии ----------
 function getBrowserId() {
 try {
 let id = localStorage.getItem('ttt5BrowserSessionId');
@@ -136,7 +123,6 @@ return Math.random().toString(36).substring(2, 10) + Date.now().toString(36);
 export const BROWSER_ID = getBrowserId();
 export const TAB_ID = getTabId();
 export const SESSION_ID = BROWSER_ID + ':' + TAB_ID;
-// ---------- глобальное состояние ----------
 export let currentUser = null;
 export let currentGame = null;
 export let myCreatedGameId = null;
@@ -195,7 +181,6 @@ export function getOptimisticMove() { return optimisticMove; }
 export function getBanKickActive() { return banKickActive; }
 export function getMyPausedGameId() { return myPausedGameId; }
 export function getLastResumeAt() { return lastResumeAt; }
-// ---------- сохранённые id игр ----------
 export function saveCreatedGameId(gameId) {
 try {
 sessionStorage.setItem('myCreatedGameId', gameId);
@@ -213,7 +198,6 @@ localStorage.removeItem('myCreatedGameId_persistent');
 export function saveActiveGameId(gameId) { try { localStorage.setItem('myActiveGameId', gameId); } catch (e) {} }
 export function getSavedActiveGameId() { try { return localStorage.getItem('myActiveGameId'); } catch (e) { return null; } }
 export function clearSavedActiveGameId() { try { localStorage.removeItem('myActiveGameId'); } catch (e) {} }
-// ---------- 1.0.12: реестр паузной игры и наблюдатель ----------
 function setMyPausedRegistry(id) {
 myPausedGameId = id;
 try { localStorage.setItem('xo5-my-paused-game', id); } catch (e) {}
@@ -263,7 +247,6 @@ pausedWatchUnsub = onSnapshot(q, (snap) => {
 }, (err) => {
   console.warn('[PAUSE-WATCH] подписка недоступна:', err && err.code ? err.code : err);
 });
-// Fallback getDoc больше не нужен, так как query отдает свежие данные
 }
 function stopPausedWatch() {
 if (pausedWatchUnsub) { try { pausedWatchUnsub(); } catch (e) {} pausedWatchUnsub = null; }
@@ -301,7 +284,6 @@ if (act.playerOLastActivity) core.gameState.playerOLastActivity = act.playerOLas
 console.warn('[RESUME] не удалось прочитать активность для зеркала:', e);
 }
 }
-// ---------- соединение ----------
 let lastConnectionOk = 0;
 let connectionError = false;
 let connectionMonitorInterval = null;
@@ -337,7 +319,6 @@ getDoc(doc(db, 'config', 'app')).then(() => markConnectionOk(false)).catch(() =>
 }
 window.addEventListener('online', () => refreshConnectionDot());
 window.addEventListener('offline', () => refreshConnectionDot());
-// ---------- каталог лобби ----------
 export function activityRef(gameId) { return doc(db, 'activity', gameId); }
 export function cardFromGame(id, g) {
 return {
@@ -437,7 +418,6 @@ orphanCheckingIds.delete(id);
 });
 });
 }
-// ---------- сессии ----------
 export function sessionActiveFromData(data) {
 if (!data.activeSessionId || !data.sessionLeaseUntil) return false;
 if (data.activeSessionId === SESSION_ID) return false;
@@ -519,7 +499,6 @@ if (sessionHeartbeatInterval) { clearInterval(sessionHeartbeatInterval); session
 window.addEventListener('pagehide', () => {
 if (currentUser && appEntered && !ui.getAccountDeletionInProgress() && !ui.getSleepMode()) graceSession(currentUser.uid);
 });
-// ---------- профиль и вход ----------
 async function ensureProfileExists(user) {
 try {
 const profileSnap = await getDoc(doc(db, 'users', user.uid));
@@ -644,7 +623,6 @@ enterApp(u);
 export function stopBlockedState() {
 if (blockCheckInterval) { clearInterval(blockCheckInterval); blockCheckInterval = null; }
 }
-// ---------- бан ----------
 function startBanWatch(uid) {
 stopBanWatch();
 banListener = onSnapshot(doc(db, 'users', uid), async (snap) => {
@@ -673,7 +651,6 @@ console.warn('[BAN] Наблюдение за профилем недоступ�
 export function stopBanWatch() {
 if (banListener) { try { banListener(); } catch (e) {} banListener = null; }
 }
-// ---------- регистрация / вход / выход ----------
 window.register = async function(btn) {
 const username = document.getElementById('username').value.trim();
 const password = document.getElementById('password').value;
@@ -767,7 +744,6 @@ stopPausedWatch();
 ui.showScreen('auth-screen');
 }
 });
-// ---------- активные игры и комнаты ----------
 export async function countMyActiveGames() {
 if (!currentUser) return 0;
 const activeStatuses = [STATUS_WAITING, STATUS_PLAYING, STATUS_PAUSED];
@@ -986,7 +962,6 @@ startGame(true);
 }
 }, (err) => { markConnectionError(); });
 }
-// ---------- ожидание и восстановление ----------
 export function startWaitingTimer(ms) {
 stopWaitingTimer();
 waitingStartTime = Date.now();
@@ -1136,7 +1111,6 @@ clearSavedCreatedGameId();
 return false;
 }
 }
-// ---------- лобби: подписка каталога ----------
 export function listenToAvailableGames() {
 if (gamesListener) gamesListener();
 gamesListener = onSnapshot(collection(db, 'lobby_rooms'), (snap) => {
@@ -1157,7 +1131,6 @@ stopOrphanCheck();
 }
 export function stopLobbyCleanup() { ui.stopLobbyCleanup(); }
 export function stopLobbyCountdowns() { ui.stopLobbyCountdowns(); }
-// ---------- вход в игру / подключение ----------
 window.enterMyGame = async function(gameId, btn) {
 ui.setBusy(btn, true);
 try {
@@ -1243,7 +1216,6 @@ ui.showMessage('lobby-error', 'Ошибка: ' + error.message);
 ui.setBusy(btn, false);
 }
 };
-// ---------- поток партии ----------
 export function startGame(withLottery) {
 if (bot.isBotMode()) {
 ui.showScreen('game-screen');
@@ -1421,7 +1393,6 @@ endGame(null, game.endReason);
 }
 }, (err) => { markConnectionError(); });
 }
-// ---------- статистика ----------
 export async function applyMyStatsForGame(gameId, card) {
 if (!currentUser) return false;
 if (card.status !== STATUS_COMPLETED && card.status !== STATUS_CANCELLED) return false;
@@ -1457,7 +1428,6 @@ console.warn('Начисление статистики не выполнено:
 return false;
 }
 }
-// ---------- ход и отмена ----------
 core.setMoveRequestHook((x, y) => tryMakeMove(x, y));
 function startUndoWindow(cellKey, prevRevealed, prevLastMove, countAfter, version) {
 expireUndoWindow();
@@ -1621,7 +1591,6 @@ core.gameState.lastMove = info.prevLastMove;
 lastKnownMoveCount = Object.keys(core.gameState.moves).length;
 core.highlightMove(info.prevLastMove || '');
 };
-// ---------- активность ----------
 async function updateMyActivity() {
 if (!currentGame || !currentGame.id || !currentUser) return;
 if (currentGame.status === STATUS_PAUSED) return;
@@ -1641,7 +1610,6 @@ activityInterval = setInterval(updateMyActivity, ACTIVITY_UPDATE_INTERVAL);
 export function stopActivityUpdate() {
 if (activityInterval) { clearInterval(activityInterval); activityInterval = null; }
 }
-// ---------- пинки ----------
 function clearNudgeProbe() {
 if (nudgeProbeTimer) { clearTimeout(nudgeProbeTimer); nudgeProbeTimer = null; }
 nudgeProbe = null;
@@ -1682,7 +1650,6 @@ if (!pong || pong < nudgeProbe.at) { clearNudgeProbe(); forceReconnectMode(); }
 else clearNudgeProbe();
 }, NUDGE_PONG_TIMEOUT);
 };
-// ---------- паузы ----------
 window.requestPause = async function(btn) {
 if (!currentGame || !currentGame.id) return;
 if (currentGame.status === STATUS_PLAYING) {
@@ -1786,7 +1753,7 @@ resumeHoldBy: currentUser.uid,
 resumeHoldByName: currentUser.displayName,
 resumeHoldAt: Date.now()
 });
-if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
+if (ui.hideResumeRequestModal) ui.hideResumeRequestModal(pid);
 ui.showTopNotification('\u2705 Соперник уведомлён, что вы сейчас в другой партии.', false);
 } catch (e) {
 console.warn('Не удалось отправить ответ «Подожди»:', e);
@@ -1817,8 +1784,7 @@ if (outcome) {
 const after = await getDoc(doc(db, 'games', pid));
 if (after.exists()) upsertCatalogFromGame(pid, after.data());
 clearMyPausedRegistry();
-stopPausedWatch();
-if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
+if (ui.hideResumeRequestModal) ui.hideResumeRequestModal(pid);
 ui.showTopNotification(`\u{1F3F3}\uFE0F Игра ${outcome.roomName || ''} сдана: поражение засчитано.`, false);
 }
 } catch (e) {
@@ -1828,8 +1794,7 @@ if (reason !== 'NOT_PAUSED' && reason !== 'GAME_NOT_FOUND') {
 ui.showTopNotification('\u26A0\uFE0F Не удалось сдать паузную игру. Повторите.', false);
 } else {
 clearMyPausedRegistry();
-stopPausedWatch();
-if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
+if (ui.hideResumeRequestModal) ui.hideResumeRequestModal(pid);
 }
 }
 };
@@ -2003,7 +1968,6 @@ if (!currentGame || !currentGame.pausedAt) return PAUSE_MAX_MS;
 return PAUSE_MAX_MS - (Date.now() - currentGame.pausedAt);
 }
 export function setBanKickInactive() { banKickActive = false; }
-// ---------- завершения ----------
 window.endGameDueDisconnect = async function(btn) {
 if (!currentGame || !currentGame.id) return;
 const now = Date.now();
@@ -2109,7 +2073,6 @@ if (iWon) ui.spawnConfetti();
 ui.showResultModal(message);
 }, delay);
 }
-// ---------- удаление аккаунта ----------
 export async function deleteAccountTransactions() {
 let activeGames = [];
 try {
@@ -2173,7 +2136,6 @@ await reauthenticateWithCredential(currentUser, credential);
 }
 export function getAuthObj() { return auth; }
 export function getDbObj() { return db; }
-// ---------- выход из партии ----------
 export function cleanupGame() {
 bot.stopBotGame();
 ui.showOnlineElements();
@@ -2199,7 +2161,6 @@ clearSavedActiveGameId();
 myActiveGameId = null;
 currentGame = null;
 }
-// ---------- видимость вкладки ----------
 document.addEventListener('visibilitychange', () => {
 const lobbyActive = document.getElementById('lobby-screen').classList.contains('active');
 const gameActive = document.getElementById('game-screen').classList.contains('active');

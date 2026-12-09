@@ -1,9 +1,11 @@
 // ============================================================
 // XO5 · 5 в ряд · Модуль 5/8: интерфейс (DOM, модалки, таймеры, лобби-рендер)
-// ... (история версий 1.0.5 – 1.0.27 сохранена без изменений) ...
-// 1.0.28: ARCH-001-real. В processLobbyList вызов online.updateCatalog
-// (который работал с массивом meta/lobby) заменён на online.removeCatalogGame(id)
-// (прямое удаление документа из коллекции lobby_rooms).
+// ... (история версий 1.0.5 – 1.0.28 сохранена без изменений) ...
+// 1.0.29: HOTFIX-005. hideResumeRequestModal(gameId) — условное закрытие
+// модалки: закрывает только если текущая модалка показывает переданный gameId.
+// Устраняет гонку: waitReplyResume(C) закрывал модалку B, показанную
+// снапшотом после снятия флага C. При вызове без аргумента — закрывает
+// безусловно (для совместимости с прежними вызовами).
 // ============================================================
 import { doc, deleteDoc, getDoc, getDocs, updateDoc, setDoc, collection } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
 import { signOut } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js';
@@ -21,16 +23,13 @@ import * as core from './xo5-core.js';
 import * as online from './xo5-online.js';
 import * as bot from './xo5-bot.js';
 // ---------- Версия модуля и регистрация в реестре ----------
-export const MODULE_VERSION = '1.0.28';
+export const MODULE_VERSION = '1.0.29';
 if (typeof window !== 'undefined') {
 window.XO5_VERSIONS = window.XO5_VERSIONS || {};
 window.XO5_VERSIONS.ui = MODULE_VERSION;
 }
-// ---------- 1.0.24: интервал повтора напоминания о ходе ----------
 const MOVE_REMINDER_REPEAT_MS = 10000;
-// ---------- 1.0.27: грейс-окно после возобновления паузы ----------
 const RESUME_GRACE_MS = 10000;
-// ---------- мелкие чистые утилиты ----------
 export function escapeHtml(value) {
 if (value === null || value === undefined) return '';
 return String(value).replace(/[&<>"']/g, c => ({
@@ -79,13 +78,11 @@ if (count % 20 === 0) return `\u{1F680} Вам дал мега-пендель и
 if (count % 3 === 0) return `\u{1F4A5} Вам дал большой пендель игрок ${name}!`;
 return `\u{1F9B6} Вас пнул игрок ${name}!`;
 }
-// ---------- версия ----------
 export function displayVersion() {
 const versionText = `v${VERSION} | ${AUTHORS}`;
 document.querySelectorAll('.version').forEach(el => { el.textContent = versionText; });
 }
 displayVersion();
-// ---------- сводка версий модулей (для панели отладки и debug.versions) ----------
 export function collectModuleVersions() {
 const regs = (typeof window !== 'undefined' && window.XO5_VERSIONS) ? window.XO5_VERSIONS : {};
 const out = { game: VERSION };
@@ -102,7 +99,6 @@ if (!el) return;
 el.textContent = versionSummaryLine();
 el.title = 'Версии модулей XO5 (debug.versions() — подробнее)';
 }
-// ---------- состояния UI-модуля ----------
 let fullscreenMode = false;
 let bossMode = false;
 let sleepMode = false;
@@ -143,14 +139,12 @@ export function getLastOppResumeFlag() { return lastOppResumeFlag; }
 export function setLastOppResumeFlag(v) { lastOppResumeFlag = !!v; }
 export function setForcedDisconnect(v) { forcedDisconnect = !!v; }
 export function isOnlineTransitionPending() { return onlineTransitionPending; }
-// ---------- классы режимов на контейнере (v2.1.0) ----------
 function applyModeClasses() {
 const mc = document.getElementById('main-container');
 if (!mc) return;
 mc.classList.toggle('bot-mode', bot.isBotMode());
 mc.classList.toggle('touch-mode', core.getTouchMode());
 }
-// ---------- ТЕМА (v2.1.2; 1.0.12: подменю выбора и старт с тёмной) ----------
 const THEME_STORAGE_KEY = 'xo5-theme';
 const THEME_COLOR_LIGHT = '#667eea';
 const THEME_COLOR_DARK = '#35354f';
@@ -255,7 +249,6 @@ try { localStorage.setItem(RETURNING_KEY, '1'); } catch (e) {}
 export function clearReturningUser() {
 try { localStorage.removeItem(RETURNING_KEY); } catch (e) {}
 }
-// ---------- уведомления сверху ----------
 export function clearTopNotification() {
 const notif = document.getElementById('join-notification');
 if (notifTimer) { clearTimeout(notifTimer); notifTimer = null; }
@@ -283,7 +276,6 @@ if (notifTimer) { clearTimeout(notifTimer); notifTimer = null; }
 notif.textContent = '\u{1F634} Через 30 сек игра уснёт из-за неактивности. Кликните, чтобы остаться';
 notif.className = 'join-notification active sleep-warning';
 }
-// ---------- принудительный переход в онлайн ----------
 export function showOpponentJoinedTransition(opponentName, callback) {
 const notif = document.getElementById('join-notification');
 if (!notif) { callback(); return; }
@@ -307,7 +299,6 @@ const goBtn = document.getElementById('notif-go-btn');
 if (goBtn) goBtn.addEventListener('click', go);
 onlineTransitionTimer = setTimeout(go, 3000);
 }
-// ---------- звук ----------
 function initAudioContext() {
 if (!globalAudioContext) {
 try { globalAudioContext = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
@@ -332,7 +323,6 @@ oscillator.stop(globalAudioContext.currentTime + 0.6);
 }
 document.addEventListener('click', initAudioContext, { once: true });
 document.addEventListener('keydown', initAudioContext, { once: true });
-// ---------- активность и сон ----------
 function registerActivity() {
 if (sleepMode) return;
 lastUserActivityAt = Date.now();
@@ -394,13 +384,11 @@ window.addEventListener('pointerdown', registerActivity, true);
 window.addEventListener('keydown', registerActivity, true);
 window.addEventListener('wheel', registerActivity, { passive: true, capture: true });
 window.addEventListener('scroll', registerActivity, { passive: true, capture: true });
-// ---------- антибосс ----------
 window.toggleBossMode = function() {
 bossMode = !bossMode;
 const o = document.getElementById('boss-overlay');
 if (o) o.style.display = bossMode ? 'block' : 'none';
 };
-// ---------- точка соединения ----------
 export function paintConnectionDot(onlineOk, offline, blink, establishing) {
 const dot = document.getElementById('connection-dot');
 if (!dot) return;
@@ -427,7 +415,6 @@ void dot.offsetWidth;
 dot.classList.add('blink-once');
 }
 }
-// ---------- бан-оверлей ----------
 export function showBanOverlay() { document.getElementById('ban-overlay').classList.add('active'); }
 export function hideBanOverlay() { document.getElementById('ban-overlay').classList.remove('active'); }
 const banLogoutBtn = document.getElementById('ban-logout-btn');
@@ -438,7 +425,6 @@ hideBanOverlay();
 try { await signOut(online.getAuthObj()); } catch (e) {}
 });
 }
-// ---------- сообщения и модалки ----------
 export function showMessage(elementId, message) {
 const el = document.getElementById(elementId);
 if (!el) return;
@@ -472,7 +458,6 @@ if (!g || !g.id) return;
 if (g.status !== STATUS_PLAYING) return;
 document.getElementById('confirm-overlay').classList.add('active');
 };
-// ---------- конфетти ----------
 export function spawnConfetti() {
 try {
 if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -494,7 +479,6 @@ document.body.appendChild(layer);
 setTimeout(() => layer.remove(), CONFETTI_LIFETIME_MS);
 } catch (e) {}
 }
-// ---------- символ игрока: шапка и лотерея ----------
 export function setHeaderSymbolPlain(sym) {
 const symbolEl = document.getElementById('player-symbol');
 if (!symbolEl) return;
@@ -547,7 +531,6 @@ showTopNotification(`\u{1F3AF} Вы играете за ${sym}!`, false);
 setHeaderSymbolPlain(sym);
 }
 });
-// ---------- индикатор хода и шапка партии ----------
 export function setTurnIndicator(text, cls) {
 const el = document.getElementById('turn-indicator-top');
 if (!el) return;
@@ -620,7 +603,6 @@ if (game.status === STATUS_CANCELLED) { setTurnIndicator('\u274C Отменен�
 const isMyTurn = core.gameState.currentTurn === mySymbol;
 setTurnIndicator(isMyTurn ? '\u{1F3AF} Ваш ход' : '\u23F3 Ход соперника', isMyTurn ? 'my-turn' : 'opponent-turn');
 }
-// ---------- статистика в DOM ----------
 function buildStatsHtml(w, l, n, gx, go) {
 return `\u{1F3C6} <span class="stat-num">${w}</span> \u2022 ` +
 `\u{1F614} <span class="stat-num">${l}</span> \u2022 ` +
@@ -669,7 +651,6 @@ oppUid ? getDoc(doc(dbObj, 'users', oppUid)).catch(() => null) : Promise.resolve
 if (mySnap && mySnap.exists) renderShortStats(myEl, mySnap.data());
 if (oppSnap && oppSnap.exists) renderShortStats(oppEl, oppSnap.data());
 }
-// ---------- экраны ----------
 export function showScreen(id) {
 document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
 document.getElementById(id).classList.add('active');
@@ -721,7 +702,6 @@ online.pauseLobbySubscriptions();
 hideBotButton();
 }
 }
-// ---------- надёжный пересчёт канваса (поворот экрана, ресайз) ----------
 let canvasResizeRaf = 0;
 function scheduleCanvasResize() {
 if (!document.getElementById('game-screen').classList.contains('active')) return;
@@ -739,7 +719,6 @@ if (canvasWrapEl && typeof ResizeObserver !== 'undefined') {
 new ResizeObserver(() => scheduleCanvasResize()).observe(canvasWrapEl);
 }
 } catch (e) {}
-// ---------- меню шестерёнки и справка ----------
 export function refreshSettingsMenu() {
 const lo = document.getElementById('mi-logout');
 const de = document.getElementById('mi-delete');
@@ -801,7 +780,6 @@ if (btn.onclick) return;
 btn.dataset.uiBound = '1';
 btn.addEventListener('click', () => { window.togglePasswordVisibility(); });
 })();
-// ---------- навигация и маяк ----------
 window.gotoSite = function() {
 location.replace(SITE_HOME_URL + '?upd=' + Date.now());
 };
@@ -844,7 +822,6 @@ s.onerror = () => finish(false);
 document.head.appendChild(s);
 });
 }
-// ---------- отладочная панель и админ-гейт ----------
 let debugPanelOpen = false;
 const DEBUG_LOCAL = (typeof location !== 'undefined') &&
 (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
@@ -897,7 +874,6 @@ checkbox.dispatchEvent(new Event('change'));
 }
 });
 });
-// ---------- модалка разблокировки отладки ----------
 let debugAuthOverlay = null;
 function ensureDebugAuthModal() {
 if (debugAuthOverlay) return debugAuthOverlay;
@@ -982,7 +958,6 @@ closeDebugAuthModal();
 buildDebugObject();
 openDebugPanel();
 }
-// ---------- глобальная клавиатура ----------
 const PAN_KEYS = {
 KeyW: [0, -1], ArrowUp: [0, -1],
 KeyS: [0, 1], ArrowDown: [0, 1],
@@ -1029,7 +1004,6 @@ window.undoMove();
 window.resetView = function() { core.resetView(); core.setAimMode('keys'); };
 window.zoomIn = function() { core.zoomIn(); core.setAimMode('keys'); };
 window.zoomOut = function() { core.zoomOut(); core.setAimMode('keys'); };
-// ---------- таймеры партии (DOM) ----------
 export function timerTick() {
 if (!core.getCanvasEl()) return;
 const now = Date.now();
@@ -1126,7 +1100,6 @@ timerInterval = setInterval(timerTick, 1000);
 export function stopTimerUpdate() {
 if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
 }
-// ---------- статус соперника ----------
 export function checkOpponentStatus() {
 if (bot.isBotMode()) return;
 if (!core.getCanvasEl() || !online.getCurrentUser()) return;
@@ -1213,7 +1186,6 @@ opponentCheckInterval = setInterval(checkOpponentStatus, 5000);
 export function stopOpponentCheck() {
 if (opponentCheckInterval) { clearInterval(opponentCheckInterval); opponentCheckInterval = null; }
 }
-// ---------- прямая привязка кликов кнопок модалок ----------
 function bindPauseButtonsDirect(box) {
 if (!box) return;
 box.querySelectorAll('button[data-action]').forEach(b => {
@@ -1241,8 +1213,8 @@ Promise.resolve(online.leavePausedToLobby ? online.leavePausedToLobby() : null)
 .then(() => { showScreen('lobby-screen'); })
 .catch(() => { showScreen('lobby-screen'); });
 };
-// ---------- модалка запроса продолжения паузной партии ----------
 let resumeRequestOverlay = null;
+let currentResumeRequestGameId = null;
 function ensureResumeRequestModal() {
 if (resumeRequestOverlay) return resumeRequestOverlay;
 const overlay = document.createElement('div');
@@ -1279,6 +1251,7 @@ return g.status !== STATUS_PLAYING;
 }
 export function showResumeRequestModal(info) {
 if (!info || !info.gameId) return;
+currentResumeRequestGameId = info.gameId;
 const overlay = ensureResumeRequestModal();
 const title = document.getElementById('resume-request-title');
 const text = document.getElementById('resume-request-text');
@@ -1298,10 +1271,11 @@ bindPauseButtonsDirect(btns);
 }
 overlay.classList.add('active');
 }
-export function hideResumeRequestModal() {
+export function hideResumeRequestModal(gameId) {
+if (gameId && currentResumeRequestGameId !== gameId) return;
+currentResumeRequestGameId = null;
 if (resumeRequestOverlay) resumeRequestOverlay.classList.remove('active');
 }
-// ---------- баннеры пауз ----------
 export function updatePauseUI() {
 if (bot.isBotMode()) {
 const reqBanner = document.getElementById('pause-request-banner');
@@ -1398,7 +1372,6 @@ if (surrenderBtn) surrenderBtn.style.display = 'none';
 }
 core.refreshCanvasCursor();
 }
-// ---------- кнопка отмены хода ----------
 export function beginUndoCountdown() {
 const btn = document.getElementById('undo-btn');
 if (!btn) return;
@@ -1442,7 +1415,6 @@ const b = document.getElementById('bot-lobby-btn');
 if (b && !bot.isBotMode()) b.style.display = 'none';
 row.style.display = 'flex';
 }
-// ---------- кнопка пинка ----------
 export function updateNudgeButton() {
 const btn = document.getElementById('nudge-btn');
 if (!btn) return;
@@ -1477,7 +1449,6 @@ btn.disabled = disabled;
 btn.textContent = label;
 syncDynamicRow();
 }
-// ---------- сброс DOM ----------
 export function resetGameDom() {
 if (bot.isBotMode()) return;
 opponentDisconnected = false;
@@ -1502,7 +1473,6 @@ if (botLobbyBtn) botLobbyBtn.style.display = 'none';
 endUndoCountdown();
 syncDynamicRow();
 }
-// ---------- лобби: рендер списка ----------
 function getStatusText(status) {
 switch (status) {
 case STATUS_WAITING: return '\u23F3 Ожидание';
@@ -1609,7 +1579,7 @@ const stale = snapshot.filter(({ game }) => online.isCardStale(game, now));
 if (stale.length > 0) {
 stale.forEach(({ id }) => {
 deleteDoc(doc(online.getDbObj(), 'games', id)).catch(() => {});
-online.removeCatalogGame(id); // NEW: ARCH-001-real
+online.removeCatalogGame(id);
 deleteDoc(online.activityRef(id)).catch(() => {});
 });
 snapshot = snapshot.filter(({ game }) => !online.isCardStale(game, now));
@@ -1714,7 +1684,6 @@ list.appendChild(item);
 }
 updateLobbyCountdowns();
 }
-// ---------- удаление аккаунта ----------
 const delForm = document.getElementById('delete-account-form');
 if (delForm) delForm.addEventListener('submit', (e) => { e.preventDefault(); });
 function showDeleteAccountError(text) {
@@ -1790,7 +1759,6 @@ if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Да, �
 showDeleteAccountError('\u274C Ошибка при удалении: ' + (error.message || error));
 }
 };
-// ---------- бот-режим: модалка выбора ----------
 let botSelectedPersona = 'novice';
 let botSelectedSide = 'X';
 function unlockHintFor(p) {
@@ -1988,7 +1956,6 @@ export function hideBotButton() {
 const btn = document.getElementById('bot-game-btn');
 if (btn) btn.style.display = 'none';
 }
-// ---------- отладочный объект ----------
 function buildDebugObject() {
 if (window.debug) return;
 window.debug = {
