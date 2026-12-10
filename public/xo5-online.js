@@ -1,11 +1,15 @@
 // ============================================================
 // XO5 · 5 в ряд · Модуль 4/8: онлайн (Firebase, сессии, лобби, транзакции)
-// ... (история версий 1.0.5 – 1.1.0 сохранена без изменений) ...
-// 1.1.1: HOTFIX-005. Устранена гонка при множественных паузах.
-// - startPausedWatch теперь слушает всю коллекцию games на статус paused.
-// - waitReplyResume и surrenderPausedGame передают pid в ui.hideResumeRequestModal.
-// - surrenderPausedGame больше не вызывает stopPausedWatch, чтобы
-//   не убивать наблюдатель за другими паузами.
+// ... (история 1.0.5 – 1.1.1 сохранена) ...
+// 1.1.2: HOTFIX-006.
+// - export startPausedWatch (для перезапуска из ui.js при возврате в лобби).
+// - returnToPausedGame: holdOtherPausedGames(excludePid) — снимает флаги
+//   готовности у всех остальных пауз и ставит resumeHold* (соперники видят
+//   «Подожди»).
+// - waitReplyResume / surrenderPausedGame / returnToPausedGame: pid берётся
+//   из ui.getCurrentResumeRequestGameId() с fallback на myPausedGameId.
+// - applyMyStatsForGame: failed-precondition и aborted не логируются
+//   (штатная гонка двух клиентов, статистика начисляется один раз).
 // ============================================================
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
 import {
@@ -37,7 +41,7 @@ LOOSER_PHRASES, CANCEL_PHRASES, applyGameConfig
 import * as core from './xo5-core.js';
 import * as ui from './xo5-ui.js';
 import * as bot from './xo5-bot.js';
-export const MODULE_VERSION = '1.1.1';
+export const MODULE_VERSION = '1.1.2';
 if (typeof window !== 'undefined') {
 window.XO5_VERSIONS = window.XO5_VERSIONS || {};
 window.XO5_VERSIONS.online = MODULE_VERSION;
@@ -206,7 +210,8 @@ function clearMyPausedRegistry() {
 myPausedGameId = null;
 try { localStorage.removeItem('xo5-my-paused-game'); } catch (e) {}
 }
-function startPausedWatch(gameId) {
+// 1.1.2: экспортируем для перезапуска из ui.js (HOTFIX-006, Ошибка 1).
+export function startPausedWatch() {
 stopPausedWatch();
 if (!currentUser) return;
 console.log('[PAUSE-WATCH] subscribe to all paused games');
@@ -251,6 +256,48 @@ pausedWatchUnsub = onSnapshot(q, (snap) => {
 function stopPausedWatch() {
 if (pausedWatchUnsub) { try { pausedWatchUnsub(); } catch (e) {} pausedWatchUnsub = null; }
 pausedWatchId = null;
+}
+// 1.1.2: снимает готовность у ВСЕХ паузных игр пользователя, кроме excludeGameId.
+// Ставит resumeHold* — соперники увидят «Подожди». (HOTFIX-006, Ошибка 2)
+async function holdOtherPausedGames(excludeGameId) {
+if (!currentUser) return;
+try {
+const [ax, ao] = await Promise.all([
+getDocs(query(collection(db, 'games'), where('playerX', '==', currentUser.uid), where('status', '==', STATUS_PAUSED))),
+getDocs(query(collection(db, 'games'), where('playerO', '==', currentUser.uid), where('status', '==', STATUS_PAUSED)))
+]);
+const seen = new Set();
+const toUpdate = [];
+const collect = (d) => {
+if (d.id === excludeGameId || seen.has(d.id)) return;
+seen.add(d.id);
+const g = d.data();
+const myS = currentUser.uid === g.playerX ? 'X' : 'O';
+const myField = myS === 'X' ? 'pauseResumeX' : 'pauseResumeO';
+const oppField = myS === 'X' ? 'pauseResumeO' : 'pauseResumeX';
+if (g[oppField] === true) {
+toUpdate.push({ id: d.id, myField, oppField });
+}
+};
+ax.forEach(collect);
+ao.forEach(collect);
+for (const u of toUpdate) {
+try {
+await updateDoc(doc(db, 'games', u.id), {
+[u.myField]: false,
+[u.oppField]: false,
+resumeHoldBy: currentUser.uid,
+resumeHoldByName: currentUser.displayName,
+resumeHoldAt: Date.now()
+});
+console.log('[RETURN] auto-hold for ' + u.id);
+} catch (e) {
+console.warn('[RETURN] auto-hold failed for ' + u.id + ':', e && e.code ? e.code : e);
+}
+}
+} catch (e) {
+console.warn('[RETURN] holdOtherPausedGames failed:', e && e.code ? e.code : e);
+}
 }
 async function findMyPausedGame() {
 if (!currentUser) return null;
@@ -594,7 +641,7 @@ if (!myPausedGameId) {
 const pid = await findMyPausedGame();
 if (pid) setMyPausedRegistry(pid);
 }
-if (myPausedGameId) startPausedWatch(myPausedGameId);
+if (myPausedGameId) startPausedWatch();
 ui.showScreen('lobby-screen');
 }
 }
@@ -1031,7 +1078,7 @@ return true;
 }
 if (game.status === STATUS_PAUSED) {
 setMyPausedRegistry(savedGameId);
-startPausedWatch(savedGameId);
+startPausedWatch();
 return false;
 }
 clearSavedActiveGameId();
@@ -1086,7 +1133,7 @@ if (!isMyGame) { clearSavedCreatedGameId(); return false; }
 if (game.status === STATUS_PLAYING || game.status === STATUS_PAUSED) {
 if (game.status === STATUS_PAUSED) {
 setMyPausedRegistry(persistentGameId);
-startPausedWatch(persistentGameId);
+startPausedWatch();
 clearSavedCreatedGameId();
 return false;
 }
@@ -1424,6 +1471,11 @@ return { applied: true, field };
 });
 return result.applied;
 } catch (e) {
+const code = e && e.code ? e.code : '';
+if (code === 'failed-precondition' || code === 'aborted') {
+// HOTFIX-006: штатная гонка двух клиентов, статистика уже начислена, не логируем.
+return false;
+}
 console.warn('Начисление статистики не выполнено:', e && e.message ? e.message : e);
 return false;
 }
@@ -1734,11 +1786,12 @@ const pid = currentGame.id;
 console.log('[PAUSE-WATCH] leavePausedToLobby pid=' + pid);
 setMyPausedRegistry(pid);
 cleanupGame();
-startPausedWatch(pid);
+startPausedWatch();
 }
 window.leavePausedToLobby = leavePausedToLobby;
 window.waitReplyResume = async function(btn) {
-const pid = myPausedGameId;
+// HOTFIX-006: берём игру, которая видна в модалке, а не myPausedGameId.
+const pid = (ui.getCurrentResumeRequestGameId && ui.getCurrentResumeRequestGameId()) || myPausedGameId;
 if (!pid || !currentUser) return;
 try {
 const snap = await getDoc(doc(db, 'games', pid));
@@ -1761,7 +1814,8 @@ ui.showTopNotification('\u26A0\uFE0F Не удалось отправить от
 }
 };
 window.surrenderPausedGame = async function(btn) {
-const pid = myPausedGameId;
+// HOTFIX-006: тот же фикс, что и в waitReplyResume.
+const pid = (ui.getCurrentResumeRequestGameId && ui.getCurrentResumeRequestGameId()) || myPausedGameId;
 if (!pid || !currentUser) return;
 try {
 let outcome = null;
@@ -1799,13 +1853,17 @@ if (ui.hideResumeRequestModal) ui.hideResumeRequestModal(pid);
 }
 };
 window.returnToPausedGame = async function(btn) {
-const pid = myPausedGameId;
+// HOTFIX-006: pid из модалки (та игра, что видит пользователь).
+const pid = (ui.getCurrentResumeRequestGameId && ui.getCurrentResumeRequestGameId()) || myPausedGameId;
 if (!pid || !currentUser) return;
 try {
 const snap = await getDoc(doc(db, 'games', pid));
 if (!snap.exists()) { clearMyPausedRegistry(); stopPausedWatch(); return; }
 const g = snap.data();
 if (g.status !== STATUS_PAUSED) { clearMyPausedRegistry(); stopPausedWatch(); return; }
+// HOTFIX-006: для ВСЕХ остальных пауз снимаем готовность и ставим resumeHold*.
+// Соперники увидят «Подожди», не будут ждать нас в A.
+await holdOtherPausedGames(pid);
 if (bot.isBotMode()) {
 bot.stopBotGame();
 ui.showOnlineElements();
@@ -1817,7 +1875,7 @@ myActiveGameId = pid;
 saveActiveGameId(pid);
 clearMyPausedRegistry();
 stopPausedWatch();
-if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
+if (ui.hideResumeRequestModal) ui.hideResumeRequestModal(pid);
 startGame(false);
 } catch (e) {
 console.warn('Не удалось вернуться в паузную игру:', e);
