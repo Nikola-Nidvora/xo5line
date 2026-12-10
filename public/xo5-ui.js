@@ -1,11 +1,12 @@
 // ============================================================
 // XO5 · 5 в ряд · Модуль 5/8: интерфейс (DOM, модалки, таймеры, лобби-рендер)
-// ... (история версий 1.0.5 – 1.0.28 сохранена без изменений) ...
-// 1.0.29: HOTFIX-005. hideResumeRequestModal(gameId) — условное закрытие
-// модалки: закрывает только если текущая модалка показывает переданный gameId.
-// Устраняет гонку: waitReplyResume(C) закрывал модалку B, показанную
-// снапшотом после снятия флага C. При вызове без аргумента — закрывает
-// безусловно (для совместимости с прежними вызовами).
+// ... (история 1.0.5 – 1.0.29 сохранена) ...
+// 1.0.30: HOTFIX-006.
+// - export getCurrentResumeRequestGameId() — для online.js.
+// - showScreen('lobby-screen') вызывает online.startPausedWatch() для
+//   восстановления наблюдателя пауз после завершения игры.
+// - currentResumeRequestGameId хранит ID игры, показанной в модалке;
+//   сбрасывается в hideResumeRequestModal.
 // ============================================================
 import { doc, deleteDoc, getDoc, getDocs, updateDoc, setDoc, collection } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
 import { signOut } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js';
@@ -22,14 +23,16 @@ INITIAL_GRID_SIZE
 import * as core from './xo5-core.js';
 import * as online from './xo5-online.js';
 import * as bot from './xo5-bot.js';
-// ---------- Версия модуля и регистрация в реестре ----------
-export const MODULE_VERSION = '1.0.29';
+
+export const MODULE_VERSION = '1.0.30';
 if (typeof window !== 'undefined') {
 window.XO5_VERSIONS = window.XO5_VERSIONS || {};
 window.XO5_VERSIONS.ui = MODULE_VERSION;
 }
+
 const MOVE_REMINDER_REPEAT_MS = 10000;
 const RESUME_GRACE_MS = 10000;
+
 export function escapeHtml(value) {
 if (value === null || value === undefined) return '';
 return String(value).replace(/[&<>"']/g, c => ({
@@ -697,6 +700,11 @@ startLobbyCountdowns();
 online.startOrphanCheck();
 checkForUpdates();
 renderBotButton();
+// 1.0.30: HOTFIX-006. Перезапуск наблюдателя пауз после завершения игры.
+// cleanupGame() убивает startPausedWatch; при возврате в лобби — восстанавливаем.
+if (online.startPausedWatch) {
+try { online.startPausedWatch(); } catch (e) { console.warn('[UI] startPausedWatch при возврате в лобби:', e); }
+}
 } else {
 online.pauseLobbySubscriptions();
 hideBotButton();
@@ -1271,6 +1279,7 @@ bindPauseButtonsDirect(btns);
 }
 overlay.classList.add('active');
 }
+export function getCurrentResumeRequestGameId() { return currentResumeRequestGameId; }
 export function hideResumeRequestModal(gameId) {
 if (gameId && currentResumeRequestGameId !== gameId) return;
 currentResumeRequestGameId = null;
@@ -2150,7 +2159,6 @@ await deleteDoc(docSnap.ref);
 deleteDoc(online.activityRef(docSnap.id)).catch(() => {});
 count++;
 }
-// Очищаем lobby_rooms
 const roomsSnap = await getDocs(collection(online.getDbObj(), 'lobby_rooms'));
 const batch = writeBatch(online.getDbObj());
 roomsSnap.forEach(d => batch.delete(d.ref));
