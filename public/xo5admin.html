@@ -1,0 +1,1407 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XO5 Admin — a1.1.7</title>
+<style>
+  :root{
+    --bg:#0f1419; --panel:#17202b; --panel2:#1d2836; --line:#2b3a4d;
+    --text:#dbe6f2; --dim:#8fa3b8; --accent:#4da3ff; --bad:#ff6b6b; --ok:#57d38c;
+    --warning:#ffb74d;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:15px/1.5 "Segoe UI",Tahoma,sans-serif}
+  code,pre,.mono{font-family:Consolas,"Courier New",monospace}
+  .hidden{display:none !important}
+  .screen{max-width:1000px;margin:0 auto;padding:24px 16px 40px}
+  h1{font-size:22px;margin:0 0 6px}
+  h2{font-size:17px;margin:18px 0 8px}
+  h3{font-size:15px;margin:14px 0 6px;color:var(--accent)}
+  p{margin:6px 0}
+  label{display:block;margin:8px 0 0;color:var(--dim);font-size:12px}
+  .dim{opacity:.65}
+  .small{font-size:12px}
+  .bad{color:var(--bad)}
+  .ok{color:var(--ok)}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+    padding:16px;margin:12px 0}
+  input,select{background:var(--panel2);color:var(--text);border:1px solid var(--line);
+    border-radius:8px;padding:9px 10px;font-size:15px;width:100%;margin:4px 0}
+  select{width:auto;font-size:14px}
+  button{background:var(--accent);color:#06111c;border:0;border-radius:8px;
+    padding:9px 16px;font-size:14px;font-weight:600;cursor:pointer;margin:4px 6px 4px 0}
+  button:hover{filter:brightness(1.1)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  button.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent)}
+  button.danger{background:var(--bad);color:#fff}
+  button.small{padding:5px 10px;font-size:12px;font-weight:500}
+  
+  header{display:flex;flex-wrap:wrap;align-items:center;gap:10px;
+    background:var(--panel);border:1px solid var(--line);border-radius:10px;
+    padding:10px 14px;margin-bottom:14px}
+  .conn-dot {
+    width: 12px; height: 12px; border-radius: 50%;
+    background-color: var(--dim);
+    display: inline-block;
+    transition: background-color 0.3s, box-shadow 0.3s;
+    margin-right: 2px;
+    flex-shrink: 0;
+  }
+  .conn-dot.online { background-color: var(--ok); box-shadow: 0 0 6px var(--ok); }
+  .conn-dot.offline { background-color: var(--bad); box-shadow: 0 0 6px var(--bad); animation: pulse-red 2s infinite; }
+  .conn-dot.warn { background-color: var(--warning); box-shadow: 0 0 6px var(--warning); animation: pulse-warn 2s infinite; }
+  .conn-dot.idle { background-color: var(--dim); }
+  @keyframes pulse-red {
+    0% { opacity: 1; }
+    50% { opacity: 0.3; }
+    100% { opacity: 1; }
+  }
+  @keyframes pulse-warn {
+    0% { opacity: 1; }
+    50% { opacity: 0.45; }
+    100% { opacity: 1; }
+  }
+  .conn-label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    margin-right: 8px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .conn-label.ok { color: var(--ok); }
+  .conn-label.warn { color: var(--warning); }
+  .conn-label.bad { color: var(--bad); }
+  .conn-label.dim { color: var(--dim); }
+
+  header .title{font-weight:700;font-size:17px; line-height: 1.1;}
+  header .badge{background:var(--panel2);border:1px solid var(--line);
+    border-radius:6px;padding:2px 8px;font-size:12px;color:var(--accent); line-height: 1.1;}
+  header .spacer{flex:1}
+  header code{font-size:12px;color:var(--dim)}
+  
+  .brand-block {
+    display: grid;
+    grid-template-columns: auto auto;
+    grid-template-rows: auto auto;
+    column-gap: 10px;
+    row-gap: 4px;
+    align-items: center;
+    justify-items: start;
+  }
+
+  .tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
+  .tabbtn{background:var(--panel2);color:var(--dim);border:1px solid var(--line);
+    font-weight:500;margin:0}
+  .tabbtn.active{background:var(--accent);color:#06111c;border-color:var(--accent)}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .stat{background:var(--panel2);border:1px solid var(--line);border-radius:8px;
+    padding:10px 12px}
+  .stat .v{font-size:24px;font-weight:700;color:var(--accent)}
+  .stat .k{font-size:12px;color:var(--dim)}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);
+    vertical-align:top}
+  th{color:var(--dim);font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+  tr[data-uid]:hover,tr[data-gid]:hover,tr[data-docid]:hover{background:var(--panel2)}
+  .nw{white-space:nowrap}
+  pre{background:var(--panel2);border:1px solid var(--line);border-radius:8px;
+    padding:10px;overflow:auto;font-size:13px}
+  .statusline{margin:8px 0;color:var(--dim);font-size:13px}
+  #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);
+    background:var(--accent);color:#06111c;font-weight:600;border-radius:8px;
+    padding:10px 18px;opacity:0;pointer-events:none;transition:opacity .25s;z-index:100}
+  #toast.show{opacity:1}
+  footer{margin-top:22px;color:var(--dim);font-size:12px;text-align:center}
+  .bootfail{border-color:var(--bad)}
+  .trash-actions{display:flex;flex-wrap:wrap;gap:4px}
+  .trash-ok{color:var(--ok);font-weight:600}
+  .trash-warn{color:var(--bad);font-weight:600}
+  .jan-checkbox { width: auto; margin: 0; transform: scale(1.2); cursor: pointer; }
+  .progress-wrap { width: 100%; height: 8px; background: var(--panel2); border-radius: 4px; margin: 8px 0; border: 1px solid var(--line); overflow: hidden; display: none; }
+  .progress-bar { height: 100%; background: var(--ok); width: 0%; transition: width 0.2s; }
+  .progress-wrap.active { display: block; }
+  th.th-checkbox, td.td-checkbox { width: 30px; text-align: center; }
+</style>
+<script>
+window.__xo5 = { booted:false, errors:[] };
+window.addEventListener('error', function(e){
+  var msg = (e && e.message) ? e.message : '';
+  if (!msg && e && e.target && e.target.src) msg = 'Не загрузился ресурс: ' + e.target.src;
+  if (msg) window.__xo5.errors.push(msg);
+}, true);
+window.addEventListener('unhandledrejection', function(e){
+  var r = e && e.reason;
+  window.__xo5.errors.push('promise: ' + String(r && r.message ? r.message : r));
+});
+setTimeout(function(){
+  if (!window.__xo5.booted) {
+    var d = document.getElementById('bootfail');
+    if (d) {
+      d.classList.remove('hidden');
+      document.getElementById('bootfailText').textContent =
+        window.__xo5.errors.length
+          ? window.__xo5.errors.join(' || ')
+          : 'Ошибок не поймано, но инициализация не достигнута.';
+    }
+  }
+}, 10000);
+</script>
+<script src="https://xo5line.web.app/version.js"></script>
+</head>
+<body>
+
+<div class="screen">
+  <div id="bootfail" class="card bootfail hidden">
+    <b class="bad">Файл запустился не полностью.</b>
+    <p id="bootfailText" class="small"></p>
+  </div>
+</div>
+
+<!-- ЭКРАН: ВХОД -->
+<div id="screen-login" class="screen hidden">
+  <h1>XO5 — админ-панель</h1>
+  <p class="dim">Вход под тем же именем и паролем, что и в игре.</p>
+  <div class="card" style="max-width:420px">
+    <form id="loginForm">
+      <input id="loginName" type="text" placeholder="Имя" autocomplete="username">
+      <input id="loginPass" type="password" placeholder="Пароль" autocomplete="current-password">
+      <p class="bad small" id="loginErr"></p>
+      <button id="loginBtn" type="submit">Войти</button>
+    </form>
+    <p class="dim small">Адрес входа собирается как «имя@xo5line.local».</p>
+  </div>
+</div>
+
+<!-- ЭКРАН: ДОСТУП ЗАПРЕЩЁН -->
+<div id="screen-denied" class="screen hidden">
+  <h1 class="bad">Доступ запрещён</h1>
+  <div class="card" style="max-width:560px">
+    <p>Аккаунт с UID <code id="deniedUid">—</code> не является админом.</p>
+    <button id="deniedLogoutBtn" type="button">Выйти</button>
+  </div>
+</div>
+
+<!-- ЭКРАН: ПАНЕЛЬ -->
+<div id="screen-app" class="screen hidden">
+  <header>
+    <span id="admin-connection-dot" class="conn-dot idle" title="Соединение: установка..."></span>
+    <span id="admin-connection-label" class="conn-label dim"></span>
+    <div class="brand-block">
+      <span class="title">XO5 ADMIN</span>
+      <span class="badge mono">a1.1.7</span>
+      <span class="title">XO5Line</span>
+      <span class="badge mono" id="hdr-game-version">v...</span>
+    </div>
+    <span class="spacer"></span>
+    <span class="dim small">админ:</span> <b id="hdrName">—</b>
+    <code id="hdrUid">—</code>
+    <button id="logoutBtn" class="ghost" type="button">Выйти</button>
+  </header>
+
+  <div class="tabs">
+    <button class="tabbtn active" data-tab="mon" type="button">Мониторинг</button>
+    <button class="tabbtn" data-tab="users" type="button">Пользователи</button>
+    <button class="tabbtn" data-tab="games" type="button">Игры</button>
+    <button class="tabbtn" data-tab="top" type="button">Топ</button>
+    <button class="tabbtn" data-tab="jan" type="button">Дворник</button>
+    <button class="tabbtn" data-tab="log" type="button">Журнал</button>
+    <button class="tabbtn" data-tab="set" type="button">Настройки</button>
+  </div>
+
+  <!-- МОНИТОРИНГ -->
+  <div id="tab-mon" class="tabpane">
+    <div class="stats">
+      <div class="stat"><div class="v" id="monUsers">—</div><div class="k">всего пользователей</div></div>
+      <div class="stat"><div class="v" id="monActive">—</div><div class="k" id="monActiveLabel">активны за 24 ч</div></div>
+      <div class="stat"><div class="v" id="monRooms">—</div><div class="k">комнат в каталоге</div></div>
+      <div class="stat"><div class="v" id="monWaiting">—</div><div class="k">игры: waiting</div></div>
+      <div class="stat"><div class="v" id="monPlaying">—</div><div class="k">игры: playing</div></div>
+      <div class="stat"><div class="v" id="monPaused">—</div><div class="k">игры: paused</div></div>
+      <div class="stat"><div class="v" id="monCompleted">—</div><div class="k">игры: completed</div></div>
+      <div class="stat"><div class="v" id="monCancelled">—</div><div class="k">игры: cancelled</div></div>
+    </div>
+
+    <h2>Онлайн сейчас (активная аренда сессии)</h2>
+    <div class="card">
+      <p class="dim small">Клик по строке открывает карточку игрока на табе «Пользователи».</p>
+      <table>
+        <thead><tr><th>Имя</th><th>Аренда слота до</th></tr></thead>
+        <tbody id="monOnline"><tr><td colspan="2" class="dim">Загрузка...</td></tr></tbody>
+      </table>
+    </div>
+
+    <h2>Обслуживание</h2>
+    <div class="card">
+      <button id="btnRefresh" type="button">Обновить цифры</button>
+      <button id="btnRebuild" type="button">Пересобрать каталог</button>
+      <button id="btnMonJanitor" type="button">Дворник: протухшие игры</button>
+      <p class="statusline" id="monStatus">Загрузка...</p>
+      <p class="dim small" id="monJanitorNote"></p>
+    </div>
+  </div>
+
+  <!-- ПОЛЬЗОВАТЕЛИ -->
+  <div id="tab-users" class="tabpane hidden">
+    <div class="card">
+      <h2 style="margin-top:0">Пользователи</h2>
+      <p class="dim small">Загружаем данные порциями. Поиск по уже загруженным записям.</p>
+      <button id="btnUserLoadAll" type="button">Загрузить пользователей (сброс)</button>
+      <button id="btnUserLoadMore" type="button" class="ghost hidden">Загрузить еще</button>
+      <p class="statusline" id="userSearchStatus"></p>
+      <input id="userSearchInput" type="text" placeholder="Поиск по имени или UID...">
+      <div id="userSearchResults" style="margin-top:10px"></div>
+    </div>
+
+    <div id="userCardContainer" class="card hidden" style="border:1px solid var(--accent)">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+        <h2 style="margin:0" id="cardName">—</h2>
+        <button id="btnCloseCard" class="ghost" type="button">Закрыть</button>
+      </div>
+      <p class="small mono dim" id="cardUid"></p>
+      <div id="cardBannedBadge" class="bad" style="display:none;font-weight:700;margin:6px 0">ЗАБАНЕН</div>
+
+      <h3>Активность</h3>
+      <p class="small">Создан: <span id="cardCreated"></span></p>
+      <p class="small">Последний вход: <span id="cardLastLogin"></span></p>
+      <p class="small">Сессия: <span id="cardSession"></span></p>
+
+      <h3>Статистика</h3>
+      <div class="stats" style="margin-bottom:12px">
+        <div class="stat"><div class="v" id="cardWins">0</div><div class="k">Победы</div></div>
+        <div class="stat"><div class="v" id="cardLosses">0</div><div class="k">Поражения</div></div>
+        <div class="stat"><div class="v" id="cardNoResult">0</div><div class="k">Без результата</div></div>
+        <div class="stat"><div class="v" id="cardGamesX">0</div><div class="k">Игр за X</div></div>
+        <div class="stat"><div class="v" id="cardGamesO">0</div><div class="k">Игр за O</div></div>
+      </div>
+
+      <h3>Действия</h3>
+      <button id="btnToggleBan" type="button">Бан / Разбан</button>
+      <button id="btnEditStats" type="button">Изменить статистику</button>
+
+      <div id="cardEditForm" class="hidden" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">
+        <p class="small dim" style="margin-top:0">Введи новые значения. Оставь поле пустым, если не хочешь его менять.</p>
+        <input type="number" id="editWins" placeholder="Победы">
+        <input type="number" id="editLosses" placeholder="Поражения">
+        <input type="number" id="editNoResult" placeholder="Без результата">
+        <input type="number" id="editGamesX" placeholder="Игр за X">
+        <input type="number" id="editGamesO" placeholder="Игр за O">
+        <button id="btnSaveStats" type="button">Сохранить изменения</button>
+        <button id="btnCancelStats" class="ghost" type="button">Отмена</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ИГРЫ -->
+  <div id="tab-games" class="tabpane hidden">
+    <div class="card">
+      <h2 style="margin-top:0">Игры</h2>
+      <p class="dim small">Загружаем данные порциями. Клик по строке открывает карточку партии.</p>
+      <button id="btnGamesLoad" type="button">Загрузить игры (сброс)</button>
+      <button id="btnGamesLoadMore" type="button" class="ghost hidden">Загрузить еще</button>
+      <select id="gamesFilter">
+        <option value="all">Все статусы</option>
+        <option value="waiting">waiting</option>
+        <option value="playing">playing</option>
+        <option value="paused">paused</option>
+        <option value="completed">completed</option>
+        <option value="cancelled">cancelled</option>
+      </select>
+      <input id="gamesSearch" type="text" placeholder="Поиск по названию комнаты, ключу или id...">
+      <p class="statusline" id="gamesStatus"></p>
+      <div id="gamesList" style="margin-top:10px"></div>
+    </div>
+
+    <div id="gameCardContainer" class="card hidden" style="border:1px solid var(--accent)">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+        <span class="dim small">Карточка партии</span>
+        <button id="btnCloseGameCard" class="ghost" type="button">Закрыть</button>
+      </div>
+      <div id="gameCardBody"></div>
+      <p class="small mono dim" id="gameCardActivity"></p>
+      
+      <h3>Действия</h3>
+      <p class="small dim" style="margin-top:0">
+        <b>Внимание:</b> Кнопки ниже сразу начислят статистику игрокам (даже если они офлайн) и защитят от двойного начисления.
+      </p>
+      <button id="btnGameCancel" class="ghost" type="button">Отменить (без результата)</button>
+      <button id="btnGameWinX" type="button">Победа X</button>
+      <button id="btnGameWinO" type="button">Победа O</button>
+      <button id="btnGameDelete" class="danger" type="button">Удалить игру</button>
+    </div>
+  </div>
+
+  <!-- ТОП -->
+  <div id="tab-top" class="tabpane hidden">
+    <div class="card">
+      <h2 style="margin-top:0">Топ игроков и агрегаты</h2>
+      <button id="btnTopRefresh" type="button">Обновить</button>
+      <select id="topSort">
+        <option value="wins">Сортировка: по победам</option>
+        <option value="rate">Сортировка: по проценту побед (минимум 5 игр)</option>
+        <option value="games">Сортировка: по общему числу игр</option>
+      </select>
+      <p class="statusline" id="topStatus">Загрузка...</p>
+      <div class="stats" id="topAgg"></div>
+      <h3>Рейтинг игроков</h3>
+      <div id="topTable"></div>
+    </div>
+  </div>
+
+  <!-- ДВОРНИК -->
+  <div id="tab-jan" class="tabpane hidden">
+    <div class="card">
+      <h2 style="margin-top:0">Алгоритм 1 — Протухшие игры</h2>
+      <p class="dim small">Признак: в игре не было ни одного хода ≥ N дней. Действие: полное удаление документа игры, activity и карточки каталога.</p>
+      <p class="statusline" id="janGamesThreshold"></p>
+      <button id="btnJanGamesDry" type="button">Пробный прогон: показать все игры и протухшие</button>
+      <p class="statusline" id="janGamesStatus"></p>
+      <div class="progress-wrap" id="janGamesProgressWrap"><div class="progress-bar" id="janGamesProgressBar"></div></div>
+      <h3>Таблица пробного прогона</h3>
+      <p class="dim small" id="janGamesDryHint"></p>
+      <div id="janGamesDryList"><p class="dim">Пробный прогон ещё не выполнялся.</p></div>
+      <div id="janGamesRunBtnWrap" class="hidden" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--line);">
+        <button id="btnJanGamesRun" class="danger" type="button">Запустить дворник: удалить выбранные игры</button>
+      </div>
+      <h3>История запусков (из журнала)</h3>
+      <div id="janGamesHistory"><p class="dim">Загрузка...</p></div>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0">Алгоритм 2 — Протухшие аккаунты</h2>
+      <p class="dim small">Признак: вход в аккаунт старше ≥ N дней. Действие: purge активных игр, создание карточки в /trash, удаление профиля.</p>
+      <p class="statusline" id="janAccThreshold"></p>
+      <button id="btnJanAccDry" type="button">Пробный прогон: показать, что будет удалено</button>
+      <p class="statusline" id="janAccStatus"></p>
+      <div class="progress-wrap" id="janAccProgressWrap"><div class="progress-bar" id="janAccProgressBar"></div></div>
+      <h3>Что будет удалено (последний пробный прогон)</h3>
+      <p class="dim small" id="janAccDryHint"></p>
+      <div id="janAccDryList"><p class="dim">Пробный прогон ещё не выполнялся.</p></div>
+      <div id="janAccRunBtnWrap" class="hidden" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--line);">
+        <button id="btnJanAccRun" class="danger" type="button">Запустить дворник: удалить выбранные аккаунты</button>
+      </div>
+      <h3>История запусков (из журнала)</h3>
+      <div id="janAccHistory"><p class="dim">Загрузка...</p></div>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0">Корзина (<code>/trash</code>)</h2>
+      <button id="btnTrashRefresh" type="button">Обновить корзину</button>
+      <p class="statusline" id="trashStatus">Загрузка...</p>
+      <div id="trashList"></div>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0">Сиротские документы activity</h2>
+      <button id="btnActOrphans" type="button">Найти и удалить сирот activity</button>
+      <p class="statusline" id="actOrphansStatus"></p>
+      <div id="actOrphansList"></div>
+    </div>
+  </div>
+
+  <!-- ЖУРНАЛ -->
+  <div id="tab-log" class="tabpane hidden">
+    <div class="card">
+      <button id="btnLogRefresh" type="button">Обновить (сброс)</button>
+      <button id="btnLogLoadMore" type="button" class="ghost hidden">Загрузить еще</button>
+      <p class="statusline" id="logStatus">Загрузка...</p>
+      <table>
+        <thead><tr><th>Время</th><th>Админ</th><th>Действие</th><th>Детали</th></tr></thead>
+        <tbody id="logBody"><tr><td colspan="4" class="dim">Загрузка...</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- НАСТРОЙКИ -->
+  <div id="tab-set" class="tabpane hidden">
+    <div class="card">
+      <h2 style="margin-top:0">Настройки приложения (config/app)</h2>
+      <p class="statusline" id="setMeta">Загрузка...</p>
+      <h3>Применяются сейчас (админка)</h3>
+      <label>Дворник: порог протухшей игры, дней без ходов (1–365)</label>
+      <input type="number" id="cfgStaleGameDays" min="1" max="365">
+      <label>Дворник: порог протухшего аккаунта, дней (1–3650)</label>
+      <input type="number" id="cfgStaleAccountDays" min="1" max="3650">
+      <label>Мониторинг: окно активности, часов (1–720)</label>
+      <input type="number" id="cfgActiveWindowHours" min="1" max="720">
+      <h3>Зарезервировано (игра начнёт читать в v1.28.x)</h3>
+      <label>Ход: авто-завершение, минут (1–240)</label>
+      <input type="number" id="cfgTurnAutoEndMin" min="1" max="240">
+      <label>Ход: предупреждение, минут (1–240)</label>
+      <input type="number" id="cfgTurnWarningMin" min="1" max="240">
+      <label>Комната waiting: время жизни, минут (1–120)</label>
+      <input type="number" id="cfgWaitingTimeoutMin" min="1" max="120">
+      <label>playing без ходов: удаление, минут (5–1440)</label>
+      <input type="number" id="cfgPlayingInactiveMin" min="5" max="1440">
+      <label>Пауза: лимит, часов (1–720)</label>
+      <input type="number" id="cfgPauseMaxHours" min="1" max="720">
+      <label>Переподключение соперника: ожидание, минут (1–240)</label>
+      <input type="number" id="cfgReconnectMin" min="1" max="240">
+      <label>Сон при бездействии, минут (1–120)</label>
+      <input type="number" id="cfgIdleSleepMin" min="1" max="120">
+      <p style="margin-top:12px">
+        <button id="btnSaveConfig" type="button">Сохранить в config/app</button>
+        <button id="btnResetConfig" class="ghost" type="button">Заполнить значениями по умолчанию</button>
+      </p>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0">Настройки интерфейса админки</h2>
+      <label>Записей на страницу при загрузке списков (1–100)</label>
+      <input type="number" id="cfgPageSize" min="1" max="100">
+      <p style="margin-top:12px">
+        <button id="btnSaveUiConfig" type="button">Сохранить настройки интерфейса</button>
+      </p>
+      <p class="statusline" id="uiConfigStatus"></p>
+    </div>
+  </div>
+
+  <footer>xo5admin.html &middot; a1.1.7 &middot; сборка 2026-12-10 &middot;
+    проект xo5line &middot; &copy; Ni.Coder &amp; Qwen</footer>
+</div>
+
+<div id="toast"></div>
+
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+
+<script>
+(function(){
+  'use strict';
+  var ADMIN_VERSION = 'a1.1.7';
+  var BUILD_DATE = '2026-12-10';
+  var DAY_MS = 86400000;
+  var HOUR_MS = 3600000;
+  var MIN_GAMES_FOR_RATE = 5;
+  var EMAIL_DOMAIN = '@xo5line.local';
+  var increment = firebase.firestore.FieldValue.increment;
+
+  var STATUS_WAITING = 'waiting';
+  var STATUS_PLAYING = 'playing';
+  var STATUS_PAUSED = 'paused';
+  var STATUS_COMPLETED = 'completed';
+  var STATUS_CANCELLED = 'cancelled';
+
+  var PAGE_SIZE = parseInt(localStorage.getItem('xo5_admin_page_size'), 10) || 10;
+  if (PAGE_SIZE < 1 || PAGE_SIZE > 100) PAGE_SIZE = 10;
+
+  var DEFAULT_CONFIG = {
+    janitor: { staleGameDays: 5, staleAccountDays: 30 },
+    monitoring: { activeWindowHours: 24 },
+    game: {
+      turnAutoEndMin: 20, turnWarningMin: 15, waitingTimeoutMin: 5,
+      playingInactiveMin: 30, pauseMaxHours: 72, reconnectMin: 20, idleSleepMin: 5
+    }
+  };
+
+  console.log('XO5 ADMIN ' + ADMIN_VERSION + ' (build ' + BUILD_DATE + ')');
+
+  function $(id){ return document.getElementById(id); }
+  function num(v){ var n = Number(v); return isFinite(n) ? n : 0; }
+  function fail(msg){
+    window.__xo5.errors.push(msg);
+    var d = $('bootfail');
+    if (d) { d.classList.remove('hidden'); $('bootfailText').textContent = msg; }
+  }
+  if (typeof firebase === 'undefined' || !firebase.initializeApp) {
+    fail('Не удалось загрузить библиотеки Firebase с CDN gstatic. Проверь интернет и обнови страницу (Ctrl+F5).');
+    return;
+  }
+
+  var firebaseConfig = {
+    apiKey: "AIzaSyBErGlVe3j1IIPYiBGz2TAJxr96uV1Nff0",
+    authDomain: "xo5line.firebaseapp.com",
+    projectId: "xo5line",
+    storageBucket: "xo5line.firebasestorage.app",
+    messagingSenderId: "465510523600",
+    appId: "1:465510523600:web:ad8c4b628d32ea3dc2f4d5"
+  };
+
+  firebase.initializeApp(firebaseConfig);
+  var auth = firebase.auth();
+  var db = firebase.firestore();
+  auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(function(){});
+
+  var state = {
+    uid:null, name:'', tab:'mon', timer:null, loginLogged:false,
+    allUsers:[], currentEditUser:null,
+    allGames:[], currentGameCard:null,
+    topUsers:[], topGames:[],
+    cfg: mergeConfig(null),
+    usersCursor: null, hasMoreUsers: false,
+    gamesCursor: null, hasMoreGames: false,
+    logCursor: null, hasMoreLogs: false,
+    janGamesDryResult: [], janAccDryResult: []
+  };
+
+  function escapeHtml(s){
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+    });
+  }
+  function fmtTs(ms){
+    if (!ms || typeof ms !== 'number') return '—';
+    return new Date(ms).toLocaleString('ru-RU');
+  }
+  function fmtDur(ms){
+    if (!ms) return '—';
+    var total = Math.round(ms / 1000);
+    var h = Math.floor(total / 3600);
+    var m = Math.floor((total % 3600) / 60);
+    var s = total % 60;
+    if (h > 0) return h + ' ч ' + m + ' мин';
+    if (m > 0) return m + ' мин ' + s + ' с';
+    return s + ' с';
+  }
+  function showToast(msg){
+    var t = $('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    setTimeout(function(){ t.classList.remove('show'); }, 3500);
+  }
+  function showScreen(name){
+    ['login','denied','app'].forEach(function(s){
+      $('screen-' + s).classList.toggle('hidden', s !== name);
+    });
+  }
+  function updateProgressBar(wrapId, barId, current, total) {
+    var wrap = $(wrapId);
+    var bar = $(barId);
+    if (!wrap || !bar) return;
+    if (total === 0) { wrap.classList.remove('active'); bar.style.width = '0%'; return; }
+    wrap.classList.add('active');
+    var pct = Math.min(100, Math.round((current / total) * 100));
+    bar.style.width = pct + '%';
+    if (current >= total) {
+      setTimeout(function() { wrap.classList.remove('active'); bar.style.width = '0%'; }, 2000);
+    }
+  }
+
+  /* ---------- ИНДИКАТОР СОЕДИНЕНИЯ (3.1) ---------- */
+  let lastConnOk = 0;
+  let connErrorCode = null;
+  let connErrorSource = null;
+  let connInitialized = false;
+  let connTimer = null;
+  let pingTimer = null;
+
+  function paintDot() {
+    const dot = $('admin-connection-dot');
+    const label = $('admin-connection-label');
+    if (!dot) return;
+    const now = Date.now();
+    dot.className = 'conn-dot';
+    if (label) { label.className = 'conn-label dim'; label.textContent = ''; }
+
+    if (document.hidden) {
+      dot.classList.add('idle');
+      dot.title = 'Соединение: приостановлено (вкладка неактивна)';
+      if (label) label.textContent = '—';
+      return;
+    }
+    if (!navigator.onLine) {
+      dot.classList.add('offline');
+      dot.title = 'Соединение: НЕТ СЕТИ (проверьте интернет)';
+      if (label) { label.textContent = 'нет сети'; label.className = 'conn-label bad'; }
+      return;
+    }
+    if (connErrorCode === 'permission-denied') {
+      dot.classList.add('warn');
+      const src = connErrorSource ? ' (' + connErrorSource + ')' : '';
+      dot.title = 'Сервер доступен, но НЕТ ПРАВ Firestore' + src + '. Проверьте правила в Firebase Console.';
+      if (label) { label.textContent = 'права' + (connErrorSource ? ': ' + connErrorSource : ''); label.className = 'conn-label warn'; }
+      return;
+    }
+    if (connErrorCode === 'unauthenticated') {
+      dot.classList.add('warn');
+      const src = connErrorSource ? ' (' + connErrorSource + ')' : '';
+      dot.title = 'Сервер доступен, но СЕССИЯ НЕ АВТОРИЗОВАНА' + src + '. Перезайдите в админку.';
+      if (label) { label.textContent = 'сессия'; label.className = 'conn-label warn'; }
+      return;
+    }
+    if (connErrorCode) {
+      dot.classList.add('offline');
+      const src = connErrorSource ? ' → ' + connErrorSource : '';
+      dot.title = 'Соединение с сервером: ОШИБКА ' + connErrorCode + src;
+      if (label) { label.textContent = 'ошибка'; label.className = 'conn-label bad'; }
+      return;
+    }
+    if (connInitialized) {
+      dot.classList.add('online');
+      dot.title = 'Соединение с сервером: ОК';
+      if (label) { label.textContent = 'ok'; label.className = 'conn-label ok'; }
+      return;
+    }
+    if (lastConnOk > 0 && now - lastConnOk > 60000) {
+      dot.classList.add('offline');
+      dot.title = 'Соединение с сервером: НЕТ ОТВЕТА (последний успешный пинг > 60 сек)';
+      if (label) { label.textContent = 'нет ответа'; label.className = 'conn-label bad'; }
+      return;
+    }
+    dot.classList.add('idle');
+    dot.title = 'Соединение: установка...';
+    if (label) { label.textContent = '...'; label.className = 'conn-label dim'; }
+  }
+
+  function markOk(fromData) {
+    lastConnOk = Date.now();
+    if (fromData) {
+      connErrorCode = null;
+      connErrorSource = null;
+    }
+    connInitialized = true;
+    paintDot();
+  }
+
+  function markError(e, source) {
+    const code = (e && e.code) ? e.code : 'unknown';
+    connErrorCode = code;
+    connErrorSource = source || null;
+    if (code === 'permission-denied') {
+      console.warn('[ADMIN] permission-denied' + (source ? ' on ' + source : '') + ': проверьте правила Firestore');
+    }
+    paintDot();
+  }
+
+  async function pingServer() {
+    if (document.hidden || !state.uid) return;
+    try {
+      await db.collection('config').doc('app').get({ source: 'server' });
+      markOk(false);
+    } catch (e) {
+      console.warn('Ping failed:', e);
+      markError(e, 'config/app');
+    }
+  }
+
+  function startConnectionMonitor() {
+    window.addEventListener('online', () => paintDot());
+    window.addEventListener('offline', () => paintDot());
+    document.addEventListener('visibilitychange', () => { paintDot(); if (!document.hidden) pingServer(); });
+    if (connTimer) clearInterval(connTimer);
+    connTimer = setInterval(paintDot, 5000);
+    if (pingTimer) clearInterval(pingTimer);
+    pingTimer = setInterval(pingServer, 30000);
+    paintDot();
+  }
+
+  /* ---------- КОНФИГ ---------- */
+  function normInt(v, dflt, min, max){
+    var n = parseInt(v, 10);
+    if (isNaN(n)) return dflt;
+    if (n < min) return min;
+    if (n > max) return max;
+    return n;
+  }
+  function mergeConfig(stored){
+    var s = stored || {};
+    var sj = s.janitor || {};
+    var sm = s.monitoring || {};
+    var sg = s.game || {};
+    var d = DEFAULT_CONFIG;
+    var staleAccountDays = (typeof sj.staleAccountDays === 'number') ? sj.staleAccountDays : ((typeof sj.dormantDays === 'number') ? sj.dormantDays : d.janitor.staleAccountDays);
+    return {
+      janitor: {
+        staleGameDays: normInt(sj.staleGameDays, d.janitor.staleGameDays, 1, 365),
+        staleAccountDays: normInt(staleAccountDays, d.janitor.staleAccountDays, 1, 3650)
+      },
+      monitoring: { activeWindowHours: normInt(sm.activeWindowHours, d.monitoring.activeWindowHours, 1, 720) },
+      game: {
+        turnAutoEndMin: normInt(sg.turnAutoEndMin, d.game.turnAutoEndMin, 1, 240),
+        turnWarningMin: normInt(sg.turnWarningMin, d.game.turnWarningMin, 1, 240),
+        waitingTimeoutMin: normInt(sg.waitingTimeoutMin, d.game.waitingTimeoutMin, 1, 120),
+        playingInactiveMin: normInt(sg.playingInactiveMin, d.game.playingInactiveMin, 5, 1440),
+        pauseMaxHours: normInt(sg.pauseMaxHours, d.game.pauseMaxHours, 1, 720),
+        reconnectMin: normInt(sg.reconnectMin, d.game.reconnectMin, 1, 240),
+        idleSleepMin: normInt(sg.idleSleepMin, d.game.idleSleepMin, 1, 120)
+      },
+      updatedAt: s.updatedAt || null,
+      updatedBy: s.updatedBy || null
+    };
+  }
+  function updateActiveLabel(){
+    var el = $('monActiveLabel');
+    if (el) el.textContent = 'активны за ' + state.cfg.monitoring.activeWindowHours + ' ч';
+    var note = $('monJanitorNote');
+    if (note) note.textContent = 'Пороги дворника сейчас: протухшая игра — ' + state.cfg.janitor.staleGameDays + ' дн. без ходов, протухший аккаунт — ' + state.cfg.janitor.staleAccountDays + ' дн. без входа. Изменить — таб «Настройки».';
+    var jg = $('janGamesThreshold');
+    if (jg) jg.textContent = 'Текущий порог: ' + state.cfg.janitor.staleGameDays + ' дн. без ходов. Изменить — таб «Настройки».';
+    var ja = $('janAccThreshold');
+    if (ja) ja.textContent = 'Текущий порог: ' + state.cfg.janitor.staleAccountDays + ' дн. без входа. Изменить — таб «Настройки».';
+  }
+  function loadConfigSilent(){
+    return db.collection('config').doc('app').get().then(function(s){
+      state.cfg = mergeConfig(s.exists ? s.data() : null);
+      updateActiveLabel();
+      markOk(true);
+    }).catch(function(e){
+      markError(e, 'config/app');
+      state.cfg = mergeConfig(null);
+      updateActiveLabel();
+    });
+  }
+  function fillCfgForm(c){
+    $('cfgStaleGameDays').value = c.janitor.staleGameDays;
+    $('cfgStaleAccountDays').value = c.janitor.staleAccountDays;
+    $('cfgActiveWindowHours').value = c.monitoring.activeWindowHours;
+    $('cfgTurnAutoEndMin').value = c.game.turnAutoEndMin;
+    $('cfgTurnWarningMin').value = c.game.turnWarningMin;
+    $('cfgWaitingTimeoutMin').value = c.game.waitingTimeoutMin;
+    $('cfgPlayingInactiveMin').value = c.game.playingInactiveMin;
+    $('cfgPauseMaxHours').value = c.game.pauseMaxHours;
+    $('cfgReconnectMin').value = c.game.reconnectMin;
+    $('cfgIdleSleepMin').value = c.game.idleSleepMin;
+    $('cfgPageSize').value = PAGE_SIZE;
+    $('uiConfigStatus').textContent = 'Текущее значение: ' + PAGE_SIZE + ' записей на страницу.';
+  }
+  function readCfgFromForm(){
+    var errs = [];
+    function gi(id, min, max, label){
+      var v = parseInt($(id).value, 10);
+      if (isNaN(v)) { errs.push(label + ': введите целое число'); return null; }
+      if (v < min || v > max) { errs.push(label + ': введите число от ' + min + ' до ' + max); return null; }
+      return v;
+    }
+    var staleGameDays = gi('cfgStaleGameDays', 1, 365, 'Дворник: порог протухшей игры');
+    var staleAccountDays = gi('cfgStaleAccountDays', 1, 3650, 'Дворник: порог протухшего аккаунта');
+    var activeWindowHours = gi('cfgActiveWindowHours', 1, 720, 'Мониторинг: окно активности');
+    var turnAutoEndMin = gi('cfgTurnAutoEndMin', 1, 240, 'Ход: авто-завершение');
+    var turnWarningMin = gi('cfgTurnWarningMin', 1, 240, 'Ход: предупреждение');
+    var waitingTimeoutMin = gi('cfgWaitingTimeoutMin', 1, 120, 'Комната waiting');
+    var playingInactiveMin = gi('cfgPlayingInactiveMin', 5, 1440, 'playing без ходов');
+    var pauseMaxHours = gi('cfgPauseMaxHours', 1, 720, 'Пауза: лимит');
+    var reconnectMin = gi('cfgReconnectMin', 1, 240, 'Переподключение соперника');
+    var idleSleepMin = gi('cfgIdleSleepMin', 1, 120, 'Сон при бездействии');
+    if (turnWarningMin !== null && turnAutoEndMin !== null && turnWarningMin >= turnAutoEndMin) {
+      errs.push('Ход: предупреждение должно быть меньше авто-завершения');
+    }
+    return { errs: errs, value: { janitor: { staleGameDays: staleGameDays, staleAccountDays: staleAccountDays }, monitoring: { activeWindowHours: activeWindowHours }, game: { turnAutoEndMin: turnAutoEndMin, turnWarningMin: turnWarningMin, waitingTimeoutMin: waitingTimeoutMin, playingInactiveMin: playingInactiveMin, pauseMaxHours: pauseMaxHours, reconnectMin: reconnectMin, idleSleepMin: idleSleepMin } } };
+  }
+  function loadSettings(){
+    var meta = $('setMeta'); meta.textContent = 'Загрузка...';
+    $('cfgPageSize').value = PAGE_SIZE;
+    $('uiConfigStatus').textContent = 'Текущее значение: ' + PAGE_SIZE + ' записей на страницу.';
+    db.collection('config').doc('app').get().then(function(s){
+      var stored = s.exists ? s.data() : null;
+      state.cfg = mergeConfig(stored);
+      fillCfgForm(state.cfg);
+      updateActiveLabel();
+      markOk(true);
+      meta.textContent = s.exists ? ('Документ config/app: обновлён ' + fmtTs(stored.updatedAt) + ' кем: ' + (stored.updatedBy || '—')) : 'Документ config/app ещё не создан — действуют значения по умолчанию.';
+    }).catch(function(e){
+      markError(e, 'настройки');
+      meta.textContent = 'Ошибка: ' + e.message;
+    });
+  }
+  function saveConfig(){
+    var r = readCfgFromForm();
+    if (r.errs.length) { $('setMeta').textContent = 'Ошибки проверки: ' + r.errs.join('; '); showToast('Проверь значения: ' + r.errs[0]); return; }
+    var prev = state.cfg; var changes = {};
+    function diff(path, a, b){ if (a !== b) changes[path] = { from: a, to: b }; }
+    diff('janitor.staleGameDays', prev.janitor.staleGameDays, r.value.janitor.staleGameDays);
+    diff('janitor.staleAccountDays', prev.janitor.staleAccountDays, r.value.janitor.staleAccountDays);
+    diff('monitoring.activeWindowHours', prev.monitoring.activeWindowHours, r.value.monitoring.activeWindowHours);
+    Object.keys(prev.game).forEach(function(k){ diff('game.' + k, prev.game[k], r.value.game[k]); });
+    var now = Date.now();
+    var payload = { janitor: r.value.janitor, monitoring: r.value.monitoring, game: r.value.game, updatedAt: now, updatedBy: state.name };
+    var btn = $('btnSaveConfig'); btn.disabled = true;
+    db.collection('config').doc('app').set(payload).then(function(){
+      state.cfg = mergeConfig(payload); updateActiveLabel();
+      return logAction('config_update', { changes: changes });
+    }).then(function(){
+      showToast(Object.keys(changes).length ? 'Настройки сохранены' : 'Сохранено (изменений нет)');
+      loadSettings(); refreshMonitoring(true);
+    }).catch(function(e){ showToast('Ошибка сохранения: ' + e.message); }).then(function(){ btn.disabled = false; });
+  }
+  function saveUiConfig() {
+    var val = parseInt($('cfgPageSize').value, 10);
+    if (isNaN(val) || val < 1 || val > 100) { $('uiConfigStatus').textContent = 'Ошибка: введите число от 1 до 100.'; return; }
+    PAGE_SIZE = val; localStorage.setItem('xo5_admin_page_size', PAGE_SIZE);
+    $('uiConfigStatus').textContent = 'Успешно сохранено! Теперь загружается по ' + PAGE_SIZE + ' записей.';
+    showToast('Размер страницы изменен на ' + PAGE_SIZE);
+    state.usersCursor = null; state.gamesCursor = null; state.logCursor = null;
+  }
+
+  auth.onAuthStateChanged(function(u){ onAuthChange(u); });
+  showScreen('login');
+  window.__xo5.booted = true;
+  startConnectionMonitor();
+
+  var gameVerEl = $('hdr-game-version');
+  if (gameVerEl && typeof window.XO5_SITE_VERSION !== 'undefined' && window.XO5_SITE_VERSION.game) {
+    gameVerEl.textContent = 'v' + window.XO5_SITE_VERSION.game;
+  }
+
+  function onAuthChange(u){
+    if (!u) { state.uid = null; state.name = ''; stopTimer(); $('loginBtn').disabled = false; showScreen('login'); return; }
+    state.uid = u.uid;
+    db.collection('users').doc(u.uid).get().then(function(prof){
+      state.name = (prof.exists && prof.data() && prof.data().username) ? prof.data().username : String(u.email || '').split('@')[0];
+      return db.collection('admins').doc(u.uid).get();
+    }).then(function(adm){
+      if (adm.exists) { markOk(true); enterPanel(); }
+      else { stopTimer(); $('deniedUid').textContent = u.uid; showScreen('denied'); }
+    }).catch(function(e){
+      markError(e, 'admins');
+      stopTimer(); $('deniedUid').textContent = u.uid; showScreen('denied');
+    });
+  }
+
+  $('loginForm').addEventListener('submit', function(ev){
+    ev.preventDefault();
+    var name = ($('loginName').value || '').trim();
+    var pass = $('loginPass').value || '';
+    if (!name || !pass) { $('loginErr').textContent = 'Введи имя и пароль.'; return; }
+    $('loginBtn').disabled = true; $('loginErr').textContent = '';
+    var lower = name.toLowerCase(); var cands = (lower === name) ? [name] : [name, lower]; var i = 0;
+    function tryNext(){
+      if (i >= cands.length) { $('loginBtn').disabled = false; $('loginErr').textContent = 'Неверное имя или пароль.'; return; }
+      var c = cands[i]; i++;
+      auth.signInWithEmailAndPassword(c + EMAIL_DOMAIN, pass).then(function(){}).catch(function(e){
+        var code = (e && e.code) ? e.code : '';
+        if (code === 'auth/too-many-requests' || code === 'auth/network-request-failed') {
+          $('loginBtn').disabled = false; $('loginErr').textContent = (code === 'auth/network-request-failed') ? 'Нет связи с Firebase.' : 'Слишком много попыток.'; return;
+        }
+        tryNext();
+      });
+    }
+    tryNext();
+  });
+  $('logoutBtn').addEventListener('click', function(){ auth.signOut().catch(function(){}); });
+  $('deniedLogoutBtn').addEventListener('click', function(){ auth.signOut().catch(function(){}); });
+
+  function enterPanel(){
+    $('hdrName').textContent = state.name; $('hdrUid').textContent = state.uid; showScreen('app');
+    if (!state.timer) { state.timer = setInterval(function(){ if (state.tab === 'mon' && !document.hidden) refreshMonitoring(true); }, 60000); }
+    if (!state.loginLogged) { state.loginLogged = true; logAction('login', { version: ADMIN_VERSION }); }
+    loadConfigSilent().then(function(){ switchTab('mon'); });
+  }
+  function stopTimer(){ if (state.timer) { clearInterval(state.timer); state.timer = null; } state.loginLogged = false; }
+
+  Array.prototype.forEach.call(document.querySelectorAll('.tabbtn'), function(b){
+    b.addEventListener('click', function(){ switchTab(b.getAttribute('data-tab')); });
+  });
+  function switchTab(t){
+    state.tab = t;
+    Array.prototype.forEach.call(document.querySelectorAll('.tabbtn'), function(b){ b.classList.toggle('active', b.getAttribute('data-tab') === t); });
+    Array.prototype.forEach.call(document.querySelectorAll('.tabpane'), function(p){ p.classList.toggle('hidden', p.id !== 'tab-' + t); });
+    if (t === 'mon') refreshMonitoring(true);
+    if (t === 'log') loadLog(true);
+    if (t === 'set') loadSettings();
+    if (t === 'games' && !state.allGames.length) loadGames(true);
+    if (t === 'top') { if (state.topUsers.length) renderTop(); else loadTop(); }
+    if (t === 'jan') { updateActiveLabel(); loadJanGamesHistory(); loadJanAccHistory(); loadTrash(); }
+  }
+
+  function focusUser(uid){
+    switchTab('users');
+    var open = function(){
+      var u = null;
+      for (var i = 0; i < state.allUsers.length; i++) { if (state.allUsers[i]._uid === uid) { u = state.allUsers[i]; break; } }
+      if (u) openUserCard(u); else showToast('Игрок не найден в загруженном списке.');
+    };
+    if (state.allUsers.length) open(); else loadUsers(true).then(open);
+  }
+
+  // 3.2: Promise.allSettled — один упавший запрос не скрывает остальные цифры.
+  function refreshMonitoring(silent){
+    var st = $('monStatus'); st.textContent = 'Обновление...';
+    var now = Date.now();
+    var activeWindowMs = (state.cfg.monitoring.activeWindowHours || 24) * HOUR_MS;
+    var sources = [
+      'пользователи',
+      'пользователи (активные)',
+      'игры (waiting)',
+      'игры (playing)',
+      'игры (paused)',
+      'игры (completed)',
+      'игры (cancelled)',
+      'онлайн (сессии)',
+      'каталог комнат'
+    ];
+    var queries = [
+      db.collection('users').get(),
+      db.collection('users').where('lastLoginAt', '>=', now - activeWindowMs).get(),
+      db.collection('games').where('status', '==', STATUS_WAITING).get(),
+      db.collection('games').where('status', '==', STATUS_PLAYING).get(),
+      db.collection('games').where('status', '==', STATUS_PAUSED).get(),
+      db.collection('games').where('status', '==', STATUS_COMPLETED).get(),
+      db.collection('games').where('status', '==', STATUS_CANCELLED).get(),
+      db.collection('users').where('sessionLeaseUntil', '>', now).get(),
+      db.collection('lobby_rooms').get()
+    ];
+    Promise.allSettled(queries).then(function(results){
+      var failed = [];
+      var domIds = ['monUsers','monActive','monWaiting','monPlaying','monPaused','monCompleted','monCancelled','monOnline','monRooms'];
+      for (var i = 0; i < results.length; i++) {
+        var r = results[i];
+        var el = $(domIds[i]);
+        if (r.status === 'fulfilled') {
+          if (i === 7) {
+            var onlineDocs = r.value.docs;
+            if (!onlineDocs.length) {
+              $('monOnline').innerHTML = '<tr><td colspan="2" class="dim">Сейчас никто не онлайн.</td></tr>';
+            } else {
+              var rows = onlineDocs.map(function(d){
+                return { uid: d.id, name: d.data().username || d.id, until: d.data().sessionLeaseUntil || 0 };
+              }).sort(function(a, b){ return b.until - a.until; });
+              $('monOnline').innerHTML = rows.map(function(row){
+                return '<tr data-uid="' + row.uid + '" style="cursor:pointer" title="Открыть карточку игрока"><td>' + escapeHtml(row.name) + '</td><td class="nw">' + escapeHtml(fmtTs(row.until)) + '</td></tr>';
+              }).join('');
+              Array.prototype.forEach.call($('monOnline').querySelectorAll('tr[data-uid]'), function(tr){
+                tr.addEventListener('click', function(){ focusUser(tr.getAttribute('data-uid')); });
+              });
+            }
+          } else {
+            if (el) el.textContent = r.value.size;
+          }
+        } else {
+          failed.push({ source: sources[i], reason: r.reason });
+          if (i === 7) {
+            $('monOnline').innerHTML = '<tr><td colspan="2" class="bad">Ошибка: ' + escapeHtml(String(r.reason && r.reason.message ? r.reason.message : r.reason)) + '</td></tr>';
+          } else {
+            if (el) el.textContent = '—';
+          }
+          console.warn('[MONITORING] ' + sources[i] + ' failed:', r.reason);
+        }
+      }
+      if (failed.length === 0) {
+        markOk(true);
+      } else {
+        markError(failed[0].reason, failed[0].source);
+      }
+      var ts = new Date().toLocaleTimeString('ru-RU');
+      if (failed.length === 0) {
+        st.textContent = 'Обновлено: ' + ts;
+        if (!silent) showToast('Мониторинг обновлён');
+      } else if (failed.length === results.length) {
+        st.textContent = 'Ошибка обновления: все ' + results.length + ' запросов не прошли. ' + ts;
+      } else {
+        var failNames = failed.map(function(f){ return f.source; }).join(', ');
+        st.textContent = 'Обновлено частично (' + (results.length - failed.length) + ' из ' + results.length + '). Не прошли: ' + failNames + '. ' + ts;
+      }
+    });
+  }
+  $('btnRefresh').addEventListener('click', function(){ refreshMonitoring(false); });
+
+  function cardFrom(id, g, now){
+    return {
+      id: id, roomKey: g.roomKey || id, roomName: g.roomName || '', roomNumber: g.roomNumber || 0, status: g.status || STATUS_WAITING,
+      playerX: g.playerX || null, playerO: g.playerO || null, playerXName: g.playerXName || '', playerOName: g.playerOName || '',
+      createdBy: g.createdBy || null, createdByName: g.createdByName || '', createdAt: g.createdAt || 0, gameStartTime: g.gameStartTime || null,
+      endedAt: g.endedAt || null, endReason: g.endReason || null, winner: g.winner || null, pausedAt: g.pausedAt || null,
+      statsAppliedX: !!g.statsAppliedX, statsAppliedO: !!g.statsAppliedO, changedAt: now, sortKey: g.changedAt || g.endedAt || g.createdAt || 0
+    };
+  }
+
+  function rebuildCatalog(){
+    var now = Date.now();
+    return db.collection('games').get().then(function(snap){
+      var cards = snap.docs.map(function(d){ return cardFrom(d.id, d.data(), now); });
+      cards.sort(function(a, b){ return (b.sortKey || 0) - (a.sortKey || 0); });
+      var batch = db.batch();
+      return db.collection('lobby_rooms').get().then(function(roomsSnap) {
+        roomsSnap.forEach(function(d) { batch.delete(d.ref); });
+        var roomsCount = 0;
+        cards.slice(0, 60).forEach(function(c) {
+          var c2 = Object.assign({}, c); delete c2.sortKey;
+          batch.set(db.collection('lobby_rooms').doc(c.id), c2);
+          roomsCount++;
+        });
+        return batch.commit().then(function() { return { games: snap.size, rooms: roomsCount }; });
+      });
+    }).catch(function(e){
+      markError(e, 'каталог');
+      throw e;
+    });
+  }
+
+  $('btnRebuild').addEventListener('click', function(){
+    var b = $('btnRebuild'); b.disabled = true;
+    $('monStatus').textContent = 'Пересборка каталога...';
+    rebuildCatalog().then(function(res){
+      markOk(true);
+      return logAction('rebuild_catalog', { games: res.games, rooms: res.rooms }).then(function(){
+        $('monStatus').textContent = 'Каталог пересобран.';
+        showToast('Каталог пересобран'); refreshMonitoring(true);
+      });
+    }).catch(function(e){
+      $('monStatus').textContent = 'Ошибка: ' + e.message; showToast('Ошибка: ' + e.message);
+    }).then(function(){ b.disabled = false; });
+  });
+
+  async function deleteGamesInBatches(staleList, statusEl, stageMsg) {
+    var removedIds = [];
+    var chunkSize = 200;
+    for (var i = 0; i < staleList.length; i += chunkSize) {
+      var chunk = staleList.slice(i, i + chunkSize);
+      var batch = db.batch();
+      chunk.forEach(function(r) {
+        batch.delete(db.collection('games').doc(r.id));
+        batch.delete(db.collection('activity').doc(r.id));
+        batch.delete(db.collection('lobby_rooms').doc(r.id));
+        removedIds.push(r.id);
+      });
+      if (statusEl) statusEl.textContent = stageMsg + ' Удалено ' + Math.min(i + chunkSize, staleList.length) + ' из ' + staleList.length + '...';
+      updateProgressBar('janGamesProgressWrap', 'janGamesProgressBar', i + chunk.length, staleList.length);
+      try { await batch.commit(); } catch (e) { console.warn('Ошибка батча удаления игр:', e); markError(e, 'дворник'); }
+    }
+    return removedIds;
+  }
+
+  function findStaleGames(thresholdMs){
+    var now = Date.now();
+    return db.collection('games').get().then(function(snap){
+      var all = [];
+      snap.docs.forEach(function(d){
+        var g = d.data();
+        var anchor = g.turnStartTime || g.gameStartTime || g.createdAt || 0;
+        if (!anchor) return;
+        var days = Math.floor((now - anchor) / DAY_MS);
+        all.push({ id: d.id, room: g.roomName || d.id, status: g.status || 'unknown', creator: g.createdByName || g.createdBy || '—', lastMove: anchor, days: days, stale: (now - anchor) > thresholdMs });
+      });
+      return { all: all, stale: all.filter(function(r){ return r.stale; }) };
+    });
+  }
+  function janGamesDryRun(){
+    var st = $('janGamesStatus'); st.textContent = 'Пробный прогон: сканирование...';
+    var thresholdDays = state.cfg.janitor.staleGameDays || 5;
+    var thresholdMs = thresholdDays * DAY_MS;
+    findStaleGames(thresholdMs).then(function(res){
+      markOk(true);
+      state.janGamesDryResult = res.stale;
+      var c = $('janGamesDryList'); var hint = $('janGamesDryHint'); var btnWrap = $('janGamesRunBtnWrap');
+      if (!res.all.length) { c.innerHTML = '<p class="dim">В коллекции games нет ни одной игры.</p>'; hint.textContent = ''; btnWrap.classList.add('hidden'); st.textContent = 'Пробный прогон завершён: игр нет.'; return; }
+      var rows = res.all.slice().sort(function(a, b){ return b.days - a.days; }).slice(0, 100);
+      var html = '<p class="dim small">Порог: ' + thresholdDays + ' дн. без ходов.</p>';
+      if (res.stale.length > 0) { hint.textContent = 'Отметьте галочками игры, которые нужно удалить, и нажмите кнопку внизу.'; btnWrap.classList.remove('hidden'); html += '<p><label><input type="checkbox" id="janGamesSelectAll" class="jan-checkbox" checked> Выбрать все</label></p>'; } else { hint.textContent = 'Протухших игр не найдено.'; btnWrap.classList.add('hidden'); }
+      html += '<table><thead><tr><th class="th-checkbox"></th><th>Комната</th><th>Статус</th><th>Создатель</th><th>Последний ход</th><th>Дней без хода</th><th>Протухла</th><th>Тест</th></tr></thead><tbody>';
+      rows.forEach(function(r){
+        var cb = r.stale ? '<input type="checkbox" class="jan-checkbox jan-game-cb" data-id="' + r.id + '" checked>' : '';
+        html += '<tr><td class="td-checkbox">' + cb + '</td><td>' + escapeHtml(r.room) + '</td><td class="nw">' + escapeHtml(r.status) + '</td><td>' + escapeHtml(r.creator) + '</td><td class="nw">' + escapeHtml(fmtTs(r.lastMove)) + '</td><td>' + r.days + '</td><td>' + (r.stale ? '<span class="bad">ДА</span>' : '<span class="ok">нет</span>') + '</td><td><button class="small ghost" type="button" data-age="' + r.id + '">Состарить ход</button></td></tr>';
+      });
+      html += '</tbody></table>';
+      c.innerHTML = html;
+      var selectAll = $('janGamesSelectAll');
+      if (selectAll) { selectAll.addEventListener('change', function() { Array.prototype.forEach.call(c.querySelectorAll('.jan-game-cb'), function(cb) { cb.checked = selectAll.checked; }); }); }
+      st.textContent = 'Пробный прогон завершён: протухших ' + res.stale.length + ' из ' + res.all.length + '.';
+    }).catch(function(e){ markError(e, 'дворник-игры'); st.textContent = 'Ошибка: ' + e.message; });
+  }
+  async function runJanitorGamesTask(statusEl, msgPrefix) {
+    var checked = document.querySelectorAll('.jan-game-cb:checked');
+    if (checked.length === 0) { showToast('Ни одна игра не выбрана.'); return; }
+    if (!window.confirm('Удалить выбранные игры (' + checked.length + ' шт.)?')) return;
+    var st = statusEl; st.textContent = msgPrefix + ' Подготовка...';
+    var selectedIds = new Set();
+    Array.prototype.forEach.call(checked, function(cb) { selectedIds.add(cb.getAttribute('data-id')); });
+    var toDelete = state.janGamesDryResult.filter(function(g) { return selectedIds.has(g.id); });
+    try {
+      var removedIds = await deleteGamesInBatches(toDelete, st, msgPrefix + ' Удаление...');
+      if (removedIds.length) await rebuildCatalog();
+      await logAction('janitor_games', { removed: removedIds.length, ids: removedIds.slice(0, 20) });
+      markOk(true);
+      st.textContent = 'Дворник: успешно удалено игр: ' + removedIds.length + '.';
+      showToast('Удалено игр: ' + removedIds.length);
+      refreshMonitoring(true); janGamesDryRun(); loadJanGamesHistory();
+    } catch(e) { markError(e, 'дворник-игры'); st.textContent = 'Ошибка: ' + e.message; }
+  }
+  $('btnJanGamesDry').addEventListener('click', janGamesDryRun);
+  $('btnJanGamesRun').addEventListener('click', function() { runJanitorGamesTask($('janGamesStatus'), 'Дворник:'); });
+  $('btnMonJanitor').addEventListener('click', function(){ switchTab('jan'); setTimeout(function() { var btn = $('btnJanGamesDry'); if(btn) btn.click(); }, 100); });
+
+  function loadJanGamesHistory() {
+    var c = $('janGamesHistory'); c.innerHTML = '<p class="dim">Загрузка...</p>';
+    db.collection('adminlog').orderBy('ts', 'desc').limit(200).get().then(function(snap){
+      var rows = []; snap.docs.forEach(function(d){ if (d.data().action === 'janitor_games') rows.push(d.data()); });
+      if (!rows.length) { c.innerHTML = '<p class="dim">Запусков ещё не было.</p>'; return; }
+      var html = '<table><thead><tr><th>Время</th><th>Админ</th><th>Удалено</th></tr></thead><tbody>';
+      rows.slice(0, 20).forEach(function(v){ html += '<tr><td class="nw">' + escapeHtml(fmtTs(v.ts)) + '</td><td>' + escapeHtml(v.adminName || '—') + '</td><td>' + escapeHtml(String(v.details.removed)) + '</td></tr>'; });
+      c.innerHTML = html + '</tbody></table>';
+    }).catch(function(e){ markError(e, 'история-игры'); c.innerHTML = '<p class="dim">Ошибка истории: ' + escapeHtml(e.message) + '</p>'; });
+  }
+
+  function loadJanAccHistory() {
+    var c = $('janAccHistory'); c.innerHTML = '<p class="dim">Загрузка...</p>';
+    db.collection('adminlog').orderBy('ts', 'desc').limit(200).get().then(function(snap){
+      var rows = []; snap.docs.forEach(function(d){ if (d.data().action === 'janitor_accounts') rows.push(d.data()); });
+      if (!rows.length) { c.innerHTML = '<p class="dim">Запусков ещё не было.</p>'; return; }
+      var html = '<table><thead><tr><th>Время</th><th>Админ</th><th>Удалено</th></tr></thead><tbody>';
+      rows.slice(0, 20).forEach(function(v){ html += '<tr><td class="nw">' + escapeHtml(fmtTs(v.ts)) + '</td><td>' + escapeHtml(v.adminName || '—') + '</td><td>' + escapeHtml(String(v.details.removed)) + '</td></tr>'; });
+      c.innerHTML = html + '</tbody></table>';
+    }).catch(function(e){ markError(e, 'история-аккаунты'); c.innerHTML = '<p class="dim">Ошибка истории: ' + escapeHtml(e.message) + '</p>'; });
+  }
+
+  function findStaleAccounts(thresholdMs){
+    var now = Date.now();
+    return db.collection('users').get().then(function(snap){
+      var all = [];
+      snap.docs.forEach(function(d){
+        var u = d.data(); var anchor = u.lastLoginAt || u.createdAt || 0; if (!anchor) return;
+        var days = Math.floor((now - anchor) / DAY_MS);
+        all.push({ uid: d.id, name: u.username || d.id, email: (u.username || d.id).toLowerCase() + EMAIL_DOMAIN, lastLogin: anchor, days: days, stale: (now - anchor) > thresholdMs, statsSnapshot: { wins: num(u.wins), losses: num(u.losses) } });
+      });
+      return { all: all, stale: all.filter(function(r){ return r.stale; }) };
+    });
+  }
+  function janAccDryRun(){
+    var st = $('janAccStatus'); st.textContent = 'Сканирование...';
+    var thresholdMs = (state.cfg.janitor.staleAccountDays || 30) * DAY_MS;
+    findStaleAccounts(thresholdMs).then(function(res){
+      markOk(true);
+      state.janAccDryResult = res.stale;
+      var c = $('janAccDryList'); var hint = $('janAccDryHint'); var btnWrap = $('janAccRunBtnWrap');
+      if (!res.stale.length) { c.innerHTML = '<p class="dim">Нечего удалять.</p>'; hint.textContent = ''; btnWrap.classList.add('hidden'); }
+      else {
+        hint.textContent = 'Отметьте галочками аккаунты для удаления.'; btnWrap.classList.remove('hidden');
+        var html = '<p><label><input type="checkbox" id="janAccSelectAll" class="jan-checkbox" checked> Выбрать все</label></p><table><thead><tr><th></th><th>Имя</th><th>UID</th><th>Дней с входа</th></tr></thead><tbody>';
+        res.stale.forEach(function(r){ html += '<tr><td><input type="checkbox" class="jan-checkbox jan-acc-cb" data-uid="' + r.uid + '" checked></td><td>' + escapeHtml(r.name) + '</td><td class="small mono">' + r.uid + '</td><td>' + r.days + '</td></tr>'; });
+        c.innerHTML = html + '</tbody></table>';
+        var selectAll = $('janAccSelectAll');
+        if (selectAll) { selectAll.addEventListener('change', function() { Array.prototype.forEach.call(c.querySelectorAll('.jan-acc-cb'), function(cb) { cb.checked = selectAll.checked; }); }); }
+      }
+      st.textContent = 'Пробный прогон завершён.';
+    }).catch(function(e){ markError(e, 'дворник-аккаунты'); st.textContent = 'Ошибка: ' + e.message; });
+  }
+
+  async function janAccRun(){
+    var checked = document.querySelectorAll('.jan-acc-cb:checked');
+    if (checked.length === 0) { showToast('Ни один аккаунт не выбран.'); return; }
+    if (!window.confirm('Удалить выбранные аккаунты (' + checked.length + ' шт.)?')) return;
+    var st = $('janAccStatus'); st.textContent = 'Подготовка...';
+    var selectedUids = new Set(); Array.prototype.forEach.call(checked, function(cb) { selectedUids.add(cb.getAttribute('data-uid')); });
+    var staleList = state.janAccDryResult.filter(function(u) { return selectedUids.has(u.uid); });
+    try {
+      var report = [];
+      for (var i = 0; i < staleList.length; i += 50) {
+        var chunk = staleList.slice(i, i + 50); var batch = db.batch();
+        for (var j = 0; j < chunk.length; j++) {
+          var r = chunk[j]; var ids = new Set();
+          var gx = await db.collection('games').where('playerX', '==', r.uid).get();
+          var go = await db.collection('games').where('playerO', '==', r.uid).get();
+          gx.forEach(function(d){ ids.add(d.id); }); go.forEach(function(d){ ids.add(d.id); });
+          ids.forEach(function(gid){ batch.delete(db.collection('games').doc(gid)); batch.delete(db.collection('lobby_rooms').doc(gid)); batch.delete(db.collection('activity').doc(gid)); });
+          batch.set(db.collection('trash').doc(r.uid), { uid: r.uid, name: r.name, deletedAt: Date.now(), statsSnapshot: r.statsSnapshot, authPurged: false });
+          batch.delete(db.collection('users').doc(r.uid));
+          report.push(r);
+        }
+        st.textContent = 'Удаление: ' + Math.min(i + 50, staleList.length) + ' из ' + staleList.length;
+        updateProgressBar('janAccProgressWrap', 'janAccProgressBar', i + chunk.length, staleList.length);
+        await batch.commit();
+      }
+      if (report.length) await rebuildCatalog();
+      await logAction('janitor_accounts', { removed: report.length });
+      markOk(true);
+      st.textContent = 'Успешно удалено: ' + report.length;
+      refreshMonitoring(true); janAccDryRun(); loadTrash(); loadJanAccHistory();
+    } catch(e) { markError(e, 'дворник-аккаунты'); st.textContent = 'Ошибка: ' + e.message; }
+  }
+  $('btnJanAccDry').addEventListener('click', janAccDryRun);
+  $('btnJanAccRun').addEventListener('click', janAccRun);
+
+  function loadTrash() {
+    db.collection('trash').get().then(function(snap){
+      markOk(true);
+      if (snap.empty) { $('trashList').innerHTML = '<p class="dim">Корзина пуста.</p>'; return; }
+      var html = '<table><thead><tr><th>Имя</th><th>UID</th><th>Действия</th></tr></thead><tbody>';
+      snap.forEach(function(d){ var it = d.data(); html += '<tr><td>' + escapeHtml(it.name) + '</td><td>' + it.uid + '</td><td><button class="small danger" data-uid="' + it.uid + '">Убрать</button></td></tr>'; });
+      $('trashList').innerHTML = html + '</tbody></table>';
+      Array.prototype.forEach.call($('trashList').querySelectorAll('button[data-uid]'), function(btn){
+        btn.addEventListener('click', function(){
+          var uid = btn.getAttribute('data-uid');
+          if (!window.confirm('Убрать карточку из корзины?')) return;
+          btn.disabled = true;
+          db.collection('trash').doc(uid).delete().then(function(){ loadTrash(); showToast('Удалено'); }).catch(function(e){ showToast('Ошибка: ' + e.message); btn.disabled = false; });
+        });
+      });
+    }).catch(function(e){ markError(e, 'корзина'); $('trashList').innerHTML = '<p class="dim">Ошибка: ' + escapeHtml(e.message) + '</p>'; });
+  }
+  $('btnTrashRefresh').addEventListener('click', loadTrash);
+
+  async function purgeOrphanActivity(){
+    var st = $('actOrphansStatus'); st.textContent = 'Сканирование...';
+    try {
+      var res = await Promise.all([db.collection('activity').get(), db.collection('games').get()]);
+      markOk(true);
+      var gameIds = {}; res[1].docs.forEach(function(d){ gameIds[d.id] = true; });
+      var orphans = []; res[0].docs.forEach(function(d){ if (!gameIds[d.id]) orphans.push(d.id); });
+      if (!orphans.length) { st.textContent = 'Сирот не найдено.'; return; }
+      if (!window.confirm('Удалить ' + orphans.length + ' сиротских activity?')) return;
+      var batch = db.batch(); orphans.forEach(function(id){ batch.delete(db.collection('activity').doc(id)); });
+      await batch.commit(); st.textContent = 'Удалено: ' + orphans.length; loadTrash();
+    } catch (e) {
+      markError(e, 'сироты');
+      st.textContent = 'Ошибка: ' + e.message;
+    }
+  }
+  $('btnActOrphans').addEventListener('click', purgeOrphanActivity);
+
+  function logAction(action, details){
+    return db.collection('adminlog').add({ ts: Date.now(), adminUid: state.uid, adminName: state.name, action: action, details: details || {} }).catch(function(e){});
+  }
+  function loadLog(reset){
+    if (reset) { state.logCursor = null; $('logBody').innerHTML = ''; }
+    var q = db.collection('adminlog').orderBy('ts', 'desc').limit(PAGE_SIZE);
+    if (state.logCursor) q = q.startAfter(state.logCursor);
+    q.get().then(function(snap){
+      markOk(true);
+      state.logCursor = snap.docs[snap.docs.length - 1];
+      var html = snap.docs.map(function(d){ var v = d.data(); return '<tr><td>' + fmtTs(v.ts) + '</td><td>' + escapeHtml(v.adminName) + '</td><td>' + v.action + '</td><td>' + JSON.stringify(v.details) + '</td></tr>'; }).join('');
+      $('logBody').insertAdjacentHTML('beforeend', html || '<tr><td colspan="4">Пусто</td></tr>');
+      $('btnLogLoadMore').classList.toggle('hidden', snap.size < PAGE_SIZE);
+    }).catch(function(e){
+      markError(e, 'журнал');
+      $('logBody').insertAdjacentHTML('beforeend', '<tr><td colspan="4" class="bad">Ошибка: ' + escapeHtml(e.message) + '</td></tr>');
+    });
+  }
+  $('btnLogRefresh').addEventListener('click', () => loadLog(true));
+  $('btnLogLoadMore').addEventListener('click', () => loadLog(false));
+
+  $('btnSaveConfig').addEventListener('click', saveConfig);
+  $('btnResetConfig').addEventListener('click', function(){ fillCfgForm(mergeConfig(null)); });
+  $('btnSaveUiConfig').addEventListener('click', saveUiConfig);
+
+  function loadUsers(reset) {
+    if (reset) { state.allUsers = []; state.usersCursor = null; $('userSearchResults').innerHTML = ''; }
+    var q = db.collection('users').orderBy('createdAt', 'desc').limit(PAGE_SIZE);
+    if (state.usersCursor) q = q.startAfter(state.usersCursor);
+    return q.get().then(function(snap){
+      markOk(true);
+      state.usersCursor = snap.docs[snap.docs.length - 1];
+      state.allUsers = state.allUsers.concat(snap.docs.map(d => { var data = d.data(); data._uid = d.id; return data; }));
+      var html = state.allUsers.map(u => '<tr data-uid="' + u._uid + '"><td>' + u.username + '</td><td>' + u._uid + '</td></tr>').join('');
+      $('userSearchResults').innerHTML = '<table><tbody>' + html + '</tbody></table>';
+      $('btnUserLoadMore').classList.toggle('hidden', snap.size < PAGE_SIZE);
+      Array.prototype.forEach.call($('userSearchResults').querySelectorAll('tr[data-uid]'), function(tr){ tr.addEventListener('click', function(){ var uid = tr.getAttribute('data-uid'); var u = null; for (var i = 0; i < state.allUsers.length; i++) { if (state.allUsers[i]._uid === uid) { u = state.allUsers[i]; break; } } if (u) openUserCard(u); }); });
+    }).catch(function(e){
+      markError(e, 'пользователи');
+      $('userSearchResults').innerHTML = '<p class="dim">Ошибка загрузки: ' + escapeHtml(e.message) + '</p>';
+    });
+  }
+  $('btnUserLoadAll').addEventListener('click', () => loadUsers(true));
+  $('btnUserLoadMore').addEventListener('click', () => loadUsers(false));
+
+  function openUserCard(u){
+    state.currentEditUser = u;
+    var c = $('userCardContainer');
+    c.classList.remove('hidden');
+    $('cardName').textContent = u.username || '—';
+    $('cardUid').textContent = u._uid;
+    $('cardCreated').textContent = fmtTs(u.createdAt);
+    $('cardLastLogin').textContent = u.lastLoginAt ? fmtTs(u.lastLoginAt) : 'никогда';
+    var lease = u.sessionLeaseUntil;
+    if (lease && lease > Date.now()) { $('cardSession').innerHTML = '<span class="ok">Активна до ' + fmtTs(lease) + '</span>'; } else { $('cardSession').innerHTML = '<span class="dim">Нет активной сессии</span>'; }
+    var isBanned = !!u.banned;
+    $('cardBannedBadge').style.display = isBanned ? 'block' : 'none';
+    $('btnToggleBan').textContent = isBanned ? 'Разбанить' : 'Забанить';
+    $('btnToggleBan').style.background = isBanned ? 'var(--ok)' : 'var(--bad)';
+    $('btnToggleBan').style.color = isBanned ? '#06111c' : '#fff';
+    $('cardWins').textContent = u.wins || 0;
+    $('cardLosses').textContent = u.losses || 0;
+    $('cardNoResult').textContent = u.noResult || 0;
+    $('cardGamesX').textContent = u.gamesAsX || 0;
+    $('cardGamesO').textContent = u.gamesAsO || 0;
+    $('cardEditForm').classList.add('hidden');
+    ['editWins','editLosses','editNoResult','editGamesX','editGamesO'].forEach(function(id){ $(id).value = ''; });
+    c.scrollIntoView({behavior:'smooth', block:'start'});
+  }
+  $('btnCloseCard').addEventListener('click', function(){ $('userCardContainer').classList.add('hidden'); state.currentEditUser = null; });
+
+  function toggleBan(){
+    if (!state.currentEditUser) return;
+    var u = state.currentEditUser; var newBan = !u.banned;
+    var btn = $('btnToggleBan'); btn.disabled = true;
+    db.collection('users').doc(u._uid).update({ banned: newBan })
+      .then(function(){ return logAction(newBan ? 'ban_user' : 'unban_user', { uid: u._uid, name: u.username }); })
+      .then(function(){ markOk(true); u.banned = newBan; openUserCard(u); loadUsers(true); showToast(newBan ? 'Пользователь забанен' : 'Пользователь разбанен'); })
+      .catch(function(e){ markError(e, 'бан'); showToast('Ошибка бана: ' + e.message); }).then(function(){ btn.disabled = false; });
+  }
+  $('btnToggleBan').addEventListener('click', toggleBan);
+
+  $('btnEditStats').addEventListener('click', function(){ $('cardEditForm').classList.toggle('hidden'); });
+  $('btnCancelStats').addEventListener('click', function(){ $('cardEditForm').classList.add('hidden'); });
+  $('btnSaveStats').addEventListener('click', function(){
+    if (!state.currentEditUser) return;
+    var u = state.currentEditUser; var updates = {}; var hasChanges = false;
+    var map = { editWins: 'wins', editLosses: 'losses', editNoResult: 'noResult', editGamesX: 'gamesAsX', editGamesO: 'gamesAsO' };
+    Object.keys(map).forEach(function(inputId){
+      var val = $(inputId).value.trim();
+      if (val !== '') { var n = parseInt(val, 10); if (!isNaN(n) && n >= 0) { updates[map[inputId]] = n; hasChanges = true; } }
+    });
+    if (!hasChanges) { showToast('Введи хотя бы одно число'); return; }
+    var btn = $('btnSaveStats'); btn.disabled = true;
+    db.collection('users').doc(u._uid).update(updates)
+      .then(function(){ return logAction('edit_stats', { uid: u._uid, name: u.username, changes: updates }); })
+      .then(function(){ markOk(true); Object.assign(u, updates); openUserCard(u); loadUsers(true); showToast('Статистика обновлена'); })
+      .catch(function(e){ markError(e, 'статистика'); showToast('Ошибка сохранения: ' + e.message); }).then(function(){ btn.disabled = false; });
+  });
+
+  $('userSearchInput').addEventListener('input', function(){
+    var q = ($('userSearchInput').value || '').trim().toLowerCase();
+    if (!state.allUsers.length) return;
+    if (!q) { loadUsers(true); return; }
+    var filtered = state.allUsers.filter(function(u){ return (u.username && u.username.toLowerCase().indexOf(q) !== -1) || (u._uid && u._uid.toLowerCase().indexOf(q) !== -1); });
+    var html = filtered.map(u => '<tr data-uid="' + u._uid + '"><td>' + u.username + '</td><td>' + u._uid + '</td></tr>').join('');
+    $('userSearchResults').innerHTML = '<table><tbody>' + html + '</tbody></table>';
+    Array.prototype.forEach.call($('userSearchResults').querySelectorAll('tr[data-uid]'), function(tr){ tr.addEventListener('click', function(){ var uid = tr.getAttribute('data-uid'); var u = null; for (var i = 0; i < state.allUsers.length; i++) { if (state.allUsers[i]._uid === uid) { u = state.allUsers[i]; break; } } if (u) openUserCard(u); }); });
+  });
+
+  function loadGames(reset) {
+    if (reset) { state.allGames = []; state.gamesCursor = null; $('gamesList').innerHTML = ''; }
+    var q = db.collection('games').orderBy('createdAt', 'desc').limit(PAGE_SIZE);
+    if (state.gamesCursor) q = q.startAfter(state.gamesCursor);
+    q.get().then(function(snap){
+      markOk(true);
+      state.gamesCursor = snap.docs[snap.docs.length - 1];
+      state.allGames = state.allGames.concat(snap.docs.map(d => { var g = d.data(); g._id = d.id; return g; }));
+      var html = state.allGames.map(g => '<tr data-gid="' + g._id + '"><td>' + g.roomName + '</td><td>' + g.status + '</td></tr>').join('');
+      $('gamesList').innerHTML = '<table><tbody>' + html + '</tbody></table>';
+      $('btnGamesLoadMore').classList.toggle('hidden', snap.size < PAGE_SIZE);
+    }).catch(function(e){
+      markError(e, 'игры');
+      $('gamesList').innerHTML = '<p class="dim">Ошибка загрузки: ' + escapeHtml(e.message) + '</p>';
+    });
+  }
+  $('btnGamesLoad').addEventListener('click', () => loadGames(true));
+  $('btnGamesLoadMore').addEventListener('click', () => loadGames(false));
+
+  function loadTop() {
+    $('topStatus').textContent = 'Загрузка...';
+    Promise.all([db.collection('users').get(), db.collection('games').get()]).then(function(res){
+      markOk(true);
+      state.topUsers = res[0].docs.map(d => { var u = d.data(); u._uid = d.id; return u; });
+      state.topGames = res[1].docs.map(d => { var g = d.data(); g._id = d.id; return g; });
+      renderTop();
+      $('topStatus').textContent = 'Обновлено: ' + new Date().toLocaleTimeString('ru-RU');
+    }).catch(function(e){
+      markError(e, 'топ');
+      $('topStatus').textContent = 'Ошибка: ' + e.message;
+    });
+  }
+  function renderTop(){
+    var games = state.topGames; var completedWin = 0, cancelledNo = 0, playingPaused = 0, waiting = 0; var durSum = 0, durCount = 0, movesSum = 0, winsX = 0, winsO = 0;
+    games.forEach(function(g){
+      if (g.status === STATUS_COMPLETED) {
+        if (g.winner) { completedWin++; if (g.winner === 'X') winsX++; else winsO++; } else { cancelledNo++; }
+        if (g.gameStartTime && g.endedAt && g.endedAt > g.gameStartTime) { durSum += (g.endedAt - g.gameStartTime - (g.pausedTotalMs || 0)); durCount++; }
+      } else if (g.status === STATUS_CANCELLED) { cancelledNo++; } else if (g.status === STATUS_WAITING) { waiting++; } else { playingPaused++; }
+      if (g.moves) movesSum += Object.keys(g.moves).length;
+    });
+    var rated = state.topUsers.filter(u => (num(u.wins) + num(u.losses) + num(u.noResult)) > 0).length;
+    $('topAgg').innerHTML = '<div class="stat"><div class="v">' + rated + '</div><div class="k">игроков в рейтинге</div></div><div class="stat"><div class="v">' + games.length + '</div><div class="k">всего игр</div></div><div class="stat"><div class="v">' + completedWin + '</div><div class="k">завершено</div></div><div class="stat"><div class="v">' + (winsX + ' / ' + winsO) + '</div><div class="k">побед X / O</div></div>';
+    var rows = state.topUsers.map(u => { var w = num(u.wins), l = num(u.losses), n = num(u.noResult); var gx = num(u.gamesAsX), go = num(u.gamesAsO); var t = w + l + n; var rate = t > 0 ? Math.round(100 * w / t) : 0; return { name: u.username || u._uid, w: w, l: l, n: n, t: t, rate: rate, gx: gx, go: go }; });
+    var sort = $('topSort').value;
+    if (sort === 'rate') { rows = rows.filter(r => r.t >= MIN_GAMES_FOR_RATE); rows.sort((a, b) => (b.rate - a.rate) || (b.w - a.w)); } else if (sort === 'games') { rows.sort((a, b) => (b.t - a.t) || (b.w - a.w)); } else { rows.sort((a, b) => (b.w - a.w) || (b.t - a.t)); }
+    if (!rows.length) { $('topTable').innerHTML = '<p class="dim">Недостаточно данных.</p>'; return; }
+    var html = '<table><thead><tr><th>№</th><th>Имя</th><th>Победы</th><th>Поражения</th><th>Всего игр</th><th>Процент</th></tr></thead><tbody>';
+    rows.forEach((r, i) => { html += '<tr><td>' + (i + 1) + '</td><td>' + escapeHtml(r.name) + '</td><td>' + r.w + '</td><td>' + r.l + '</td><td>' + r.t + '</td><td>' + r.rate + '%</td></tr>'; });
+    $('topTable').innerHTML = html + '</tbody></table>';
+  }
+  $('btnTopRefresh').addEventListener('click', loadTop);
+  $('topSort').addEventListener('change', function(){ if (state.topUsers.length) renderTop(); });
+})();
+</script>
+</body>
+</html>
