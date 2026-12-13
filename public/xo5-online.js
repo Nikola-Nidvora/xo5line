@@ -1,13 +1,13 @@
 // ============================================================
 // XO5 · 5 в ряд · Модуль 4/8: онлайн (Firebase, сессии, лобби, транзакции)
-// ... (история 1.0.5 – 1.1.2 сохранена) ...
-// 1.1.3: HOTFIX-007 BUG-A. В startGame (онлайн-ветка) после
-// listenToActivity(currentGame.id) вызывается startPausedWatch().
-// Раньше returnToPausedGame убивал подписку через stopPausedWatch(),
-// а startGame её не возвращал — из-за этого уведомления от других
-// пауз не приходили, пока игрок в игре с живым соперником.
-// В боте startGame выходит через if (bot.isBotMode()) return; и подписку
-// не трогает — поэтому в боте работало. Теперь симметрично.
+// ... (история 1.0.5 – 1.1.3 сохранена) ...
+// 1.1.4: HOTFIX-008. В startPausedWatch, в цикле snap.docs.forEach,
+// добавлена проверка if (currentGame && currentGame.id === d.id) return.
+// Восстанавливает проверку из v1.1.1, потерянную при переписывании
+// startPausedWatch под коллекцию в v1.1.2. Без неё, после добавления
+// startPausedWatch() в startGame (HOTFIX-007), при входе в игру A
+// подписка видит A в списке пауз и показывает модалку для A, хотя
+// пользователь уже в A. Цикл: «Вернуться» → вход → снова модалка.
 // ============================================================
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
 import {
@@ -39,7 +39,7 @@ LOOSER_PHRASES, CANCEL_PHRASES, applyGameConfig
 import * as core from './xo5-core.js';
 import * as ui from './xo5-ui.js';
 import * as bot from './xo5-bot.js';
-export const MODULE_VERSION = '1.1.3';
+export const MODULE_VERSION = '1.1.4';
 if (typeof window !== 'undefined') {
 window.XO5_VERSIONS = window.XO5_VERSIONS || {};
 window.XO5_VERSIONS.online = MODULE_VERSION;
@@ -222,6 +222,7 @@ pausedWatchUnsub = onSnapshot(q, (snap) => {
   
   let activePausedGame = null;
   snap.docs.forEach(d => {
+    if (currentGame && currentGame.id === d.id) return;
     const g = d.data();
     const isMyGame = g.playerX === currentUser.uid || g.playerO === currentUser.uid;
     if (isMyGame) {
@@ -1258,9 +1259,6 @@ ui.showMessage('lobby-error', 'Ошибка: ' + error.message);
 ui.setBusy(btn, false);
 }
 };
-// 1.1.3: HOTFIX-007 BUG-A. Восстановление подписки на паузы при входе
-// в игру с живым соперником. Раньше returnToPausedGame убивал подписку
-// через stopPausedWatch, а startGame её не возвращал.
 export function startGame(withLottery) {
 if (bot.isBotMode()) {
 ui.showScreen('game-screen');
