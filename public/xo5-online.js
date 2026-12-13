@@ -1,15 +1,13 @@
 // ============================================================
 // XO5 · 5 в ряд · Модуль 4/8: онлайн (Firebase, сессии, лобби, транзакции)
-// ... (история 1.0.5 – 1.1.1 сохранена) ...
-// 1.1.2: HOTFIX-006.
-// - export startPausedWatch (для перезапуска из ui.js при возврате в лобби).
-// - returnToPausedGame: holdOtherPausedGames(excludePid) — снимает флаги
-//   готовности у всех остальных пауз и ставит resumeHold* (соперники видят
-//   «Подожди»).
-// - waitReplyResume / surrenderPausedGame / returnToPausedGame: pid берётся
-//   из ui.getCurrentResumeRequestGameId() с fallback на myPausedGameId.
-// - applyMyStatsForGame: failed-precondition и aborted не логируются
-//   (штатная гонка двух клиентов, статистика начисляется один раз).
+// ... (история 1.0.5 – 1.1.2 сохранена) ...
+// 1.1.3: HOTFIX-007 BUG-A. В startGame (онлайн-ветка) после
+// listenToActivity(currentGame.id) вызывается startPausedWatch().
+// Раньше returnToPausedGame убивал подписку через stopPausedWatch(),
+// а startGame её не возвращал — из-за этого уведомления от других
+// пауз не приходили, пока игрок в игре с живым соперником.
+// В боте startGame выходит через if (bot.isBotMode()) return; и подписку
+// не трогает — поэтому в боте работало. Теперь симметрично.
 // ============================================================
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
 import {
@@ -41,7 +39,7 @@ LOOSER_PHRASES, CANCEL_PHRASES, applyGameConfig
 import * as core from './xo5-core.js';
 import * as ui from './xo5-ui.js';
 import * as bot from './xo5-bot.js';
-export const MODULE_VERSION = '1.1.2';
+export const MODULE_VERSION = '1.1.3';
 if (typeof window !== 'undefined') {
 window.XO5_VERSIONS = window.XO5_VERSIONS || {};
 window.XO5_VERSIONS.online = MODULE_VERSION;
@@ -210,7 +208,6 @@ function clearMyPausedRegistry() {
 myPausedGameId = null;
 try { localStorage.removeItem('xo5-my-paused-game'); } catch (e) {}
 }
-// 1.1.2: экспортируем для перезапуска из ui.js (HOTFIX-006, Ошибка 1).
 export function startPausedWatch() {
 stopPausedWatch();
 if (!currentUser) return;
@@ -257,8 +254,6 @@ function stopPausedWatch() {
 if (pausedWatchUnsub) { try { pausedWatchUnsub(); } catch (e) {} pausedWatchUnsub = null; }
 pausedWatchId = null;
 }
-// 1.1.2: снимает готовность у ВСЕХ паузных игр пользователя, кроме excludeGameId.
-// Ставит resumeHold* — соперники увидят «Подожди». (HOTFIX-006, Ошибка 2)
 async function holdOtherPausedGames(excludeGameId) {
 if (!currentUser) return;
 try {
@@ -1263,6 +1258,9 @@ ui.showMessage('lobby-error', 'Ошибка: ' + error.message);
 ui.setBusy(btn, false);
 }
 };
+// 1.1.3: HOTFIX-007 BUG-A. Восстановление подписки на паузы при входе
+// в игру с живым соперником. Раньше returnToPausedGame убивал подписку
+// через stopPausedWatch, а startGame её не возвращал.
 export function startGame(withLottery) {
 if (bot.isBotMode()) {
 ui.showScreen('game-screen');
@@ -1281,6 +1279,7 @@ ui.showScreen('game-screen');
 initGame(withLottery);
 listenToGame(currentGame.id);
 listenToActivity(currentGame.id);
+startPausedWatch();
 }
 function initGame(withLottery) {
 const el = document.getElementById('gameCanvas');
@@ -1473,7 +1472,6 @@ return result.applied;
 } catch (e) {
 const code = e && e.code ? e.code : '';
 if (code === 'failed-precondition' || code === 'aborted') {
-// HOTFIX-006: штатная гонка двух клиентов, статистика уже начислена, не логируем.
 return false;
 }
 console.warn('Начисление статистики не выполнено:', e && e.message ? e.message : e);
@@ -1790,7 +1788,6 @@ startPausedWatch();
 }
 window.leavePausedToLobby = leavePausedToLobby;
 window.waitReplyResume = async function(btn) {
-// HOTFIX-006: берём игру, которая видна в модалке, а не myPausedGameId.
 const pid = (ui.getCurrentResumeRequestGameId && ui.getCurrentResumeRequestGameId()) || myPausedGameId;
 if (!pid || !currentUser) return;
 try {
@@ -1814,7 +1811,6 @@ ui.showTopNotification('\u26A0\uFE0F Не удалось отправить от
 }
 };
 window.surrenderPausedGame = async function(btn) {
-// HOTFIX-006: тот же фикс, что и в waitReplyResume.
 const pid = (ui.getCurrentResumeRequestGameId && ui.getCurrentResumeRequestGameId()) || myPausedGameId;
 if (!pid || !currentUser) return;
 try {
@@ -1853,7 +1849,6 @@ if (ui.hideResumeRequestModal) ui.hideResumeRequestModal(pid);
 }
 };
 window.returnToPausedGame = async function(btn) {
-// HOTFIX-006: pid из модалки (та игра, что видит пользователь).
 const pid = (ui.getCurrentResumeRequestGameId && ui.getCurrentResumeRequestGameId()) || myPausedGameId;
 if (!pid || !currentUser) return;
 try {
@@ -1861,8 +1856,6 @@ const snap = await getDoc(doc(db, 'games', pid));
 if (!snap.exists()) { clearMyPausedRegistry(); stopPausedWatch(); return; }
 const g = snap.data();
 if (g.status !== STATUS_PAUSED) { clearMyPausedRegistry(); stopPausedWatch(); return; }
-// HOTFIX-006: для ВСЕХ остальных пауз снимаем готовность и ставим resumeHold*.
-// Соперники увидят «Подожди», не будут ждать нас в A.
 await holdOtherPausedGames(pid);
 if (bot.isBotMode()) {
 bot.stopBotGame();
