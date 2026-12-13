@@ -1,20 +1,17 @@
 // ============================================================
 // XO5 · 5 в ряд · Модуль 4/8: онлайн (Firebase, сессии, лобби, транзакции)
 // ... (история 1.0.5 – 1.1.4 сохранена) ...
-// 1.1.5: HOTFIX-009. Возврат модалок пауз при игре с живым соперником.
-//  (a) doResumeGame больше не вызывает stopPausedWatch() и
-//      hideResumeRequestModal() — подписка на паузы продолжает жить
-//      после возобновления игры, модалки от других пауз приходят.
-//  (b) waitReplyResume в ветке «игра уже не paused» больше не вызывает
-//      stopPausedWatch() — иначе нажатие «Подожди» на одной паузе
-//      убивало подписку для остальных.
-//  (c) returnToPausedGame больше не вызывает holdOtherPausedGames().
-//      Раньше при входе в игру A флаги B и C сбрасывались, и их
-//      модалки не появлялись, пока B и C не нажмут «Продолжить» снова.
-//      Теперь флаги остаются, модалки B и C видны сразу; пользователь
-//      сам решает, кого отложить кнопкой «Подожди».
-//  holdOtherPausedGames оставлена как неиспользуемая функция — для
-//  возможного отката через одну строку в returnToPausedGame.
+// 1.1.5: HOTFIX-009. Убраны три вызова stopPausedWatch(), которые
+// убивали живую подписку на паузы:
+// - в doResumeGame (success): после возобновления A подписка на B/C
+//   больше не снимается. Раньше «Продолжить» в A гасило уведомления
+//   от других пауз.
+// - в waitReplyResume (ветка g.status !== PAUSED): если игра вышла
+//   из паузы, не убиваем подписку для других пауз.
+// - в listenToGame (блок «партия вышла из паузы»): подписка сама
+//   переключит модалку на следующую при снапшоте.
+// holdOtherPausedGames (из HOTFIX-006) сохранена: при входе в A
+// снимает готовность у B/C, соперники видят «Продолжить».
 // ============================================================
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
 import {
@@ -222,14 +219,12 @@ console.log('[PAUSE-WATCH] subscribe to all paused games');
 const q = query(collection(db, 'games'), where('status', '==', STATUS_PAUSED));
 pausedWatchUnsub = onSnapshot(q, (snap) => {
   if (snap.empty) {
-    console.log('[PAUSE-WATCH] snapshot: no paused games');
     clearMyPausedRegistry();
     if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
     return;
   }
   
   let activePausedGame = null;
-  const debugList = [];
   snap.docs.forEach(d => {
     if (currentGame && currentGame.id === d.id) return;
     const g = d.data();
@@ -237,20 +232,17 @@ pausedWatchUnsub = onSnapshot(q, (snap) => {
     if (isMyGame) {
       const myS = currentUser.uid === g.playerX ? 'X' : 'O';
       const oppFlag = myS === 'X' ? !!g.pauseResumeO : !!g.pauseResumeX;
-      debugList.push(d.id + ':' + (oppFlag ? 'opp-flag' : 'idle'));
       if (oppFlag) {
         activePausedGame = { id: d.id, game: g };
       }
     }
   });
-  console.log('[PAUSE-WATCH] snapshot:', debugList.join(', ') || '(nothing for me)');
 
   if (activePausedGame) {
     const g = activePausedGame.game;
     setMyPausedRegistry(activePausedGame.id);
     const myS = currentUser.uid === g.playerX ? 'X' : 'O';
     const oppName = myS === 'X' ? g.playerOName : g.playerXName;
-    console.log('[PAUSE-WATCH] show modal for', activePausedGame.id);
     if (ui.showResumeRequestModal) {
       ui.showResumeRequestModal({ gameId: activePausedGame.id, roomName: g.roomName || '???', opponentName: oppName || 'соперник' });
     } else {
@@ -1376,8 +1368,6 @@ currentGame = { id: gameId, ...game };
 core.setGameStatus(game.status);
 if (game.status !== STATUS_PAUSED && myPausedGameId === gameId) {
 clearMyPausedRegistry();
-stopPausedWatch();
-if (ui.hideResumeRequestModal) ui.hideResumeRequestModal();
 }
 if (game.status === STATUS_PAUSED) setMyPausedRegistry(gameId);
 if (game.status === STATUS_PLAYING && !core.getCanvasEl()) startGame(false);
@@ -1738,4 +1728,507 @@ await updateDoc(doc(db, 'games', currentGame.id), { pauseRequestedBy: null, paus
 } catch (e) { console.warn('Не удалось отменить запрос паузы:', e); }
 };
 window.acceptPause = async function(btn) {
-if (!currentGame || !currentGame
+if (!currentGame || !currentGame.id || currentGame.status !== STATUS_PLAYING) return;
+try {
+await runTransaction(db, async (tx) => {
+const snap = await tx.get(doc(db, 'games', currentGame.id));
+if (!snap.exists()) throw new Error('GAME_NOT_FOUND');
+const g = snap.data();
+if (g.status !== STATUS_PLAYING) throw new Error('NOT_PLAYING');
+const now = Date.now();
+const remaining = Math.max(0, TURN_AUTO_END_TIME - (now - (g.turnStartTime || now)));
+tx.update(doc(db, 'games', currentGame.id), {
+status: STATUS_PAUSED, pausedAt: now, turnRemainingFrozen: remaining,
+pauseRequestedBy: null, pauseRequestedByName: null,
+pauseResumeX: false, pauseResumeO: false, pauseCount: (g.pauseCount || 0) + 1
+});
+});
+upsertCatalogFromGame(currentGame.id, { ...currentGame, status: STATUS_PAUSED, pausedAt: Date.now() });
+} catch (e) {
+console.warn('Пауза не принята:', e && e.message ? e.message : e);
+}
+};
+window.declinePause = async function(btn) {
+if (!currentGame || !currentGame.id) return;
+try {
+await updateDoc(doc(db, 'games', currentGame.id), { pauseRequestedBy: null, pauseRequestedByName: null });
+} catch (e) { console.warn('Не удалось отклонить паузу:', e); }
+};
+window.pressResume = async function(btn) {
+if (!currentGame || !currentGame.id || currentGame.status !== STATUS_PAUSED) return;
+if (resumeBusy) return;
+resumeBusy = true;
+const myS = currentUser.uid === currentGame.playerX ? 'X' : 'O';
+const field = myS === 'X' ? 'pauseResumeX' : 'pauseResumeO';
+try {
+await updateDoc(doc(db, 'games', currentGame.id), { [field]: true });
+currentGame[field] = true;
+core.gameState[field] = true;
+ui.updatePauseUI();
+if (currentGame.pauseResumeX && currentGame.pauseResumeO) {
+doResumeGame(Date.now());
+ensureResumeWatchdog();
+} else {
+ui.showTopNotification('\u2705 Готовность отмечена. Ждём соперника...', false);
+}
+} catch (e) {
+console.warn('Не удалось отметить готовность к продолжению:', e);
+ui.showTopNotification('\u26A0\uFE0F Не удалось отметить готовность. Повторите.', false);
+} finally {
+resumeBusy = false;
+}
+};
+export async function leavePausedToLobby(btn) {
+if (!currentGame || !currentGame.id || currentGame.status !== STATUS_PAUSED) return;
+const pid = currentGame.id;
+console.log('[PAUSE-WATCH] leavePausedToLobby pid=' + pid);
+setMyPausedRegistry(pid);
+cleanupGame();
+startPausedWatch();
+}
+window.leavePausedToLobby = leavePausedToLobby;
+window.waitReplyResume = async function(btn) {
+const pid = (ui.getCurrentResumeRequestGameId && ui.getCurrentResumeRequestGameId()) || myPausedGameId;
+if (!pid || !currentUser) return;
+try {
+const snap = await getDoc(doc(db, 'games', pid));
+if (!snap.exists()) { clearMyPausedRegistry(); return; }
+const g = snap.data();
+if (g.status !== STATUS_PAUSED) { clearMyPausedRegistry(); return; }
+const myS = currentUser.uid === g.playerX ? 'X' : 'O';
+const oppField = myS === 'X' ? 'pauseResumeO' : 'pauseResumeX';
+await updateDoc(doc(db, 'games', pid), {
+[oppField]: false,
+resumeHoldBy: currentUser.uid,
+resumeHoldByName: currentUser.displayName,
+resumeHoldAt: Date.now()
+});
+if (ui.hideResumeRequestModal) ui.hideResumeRequestModal(pid);
+ui.showTopNotification('\u2705 Соперник уведомлён, что вы сейчас в другой партии.', false);
+} catch (e) {
+console.warn('Не удалось отправить ответ «Подожди»:', e);
+ui.showTopNotification('\u26A0\uFE0F Не удалось отправить ответ. Повторите.', false);
+}
+};
+window.surrenderPausedGame = async function(btn) {
+const pid = (ui.getCurrentResumeRequestGameId && ui.getCurrentResumeRequestGameId()) || myPausedGameId;
+if (!pid || !currentUser) return;
+try {
+let outcome = null;
+await runTransaction(db, async (tx) => {
+const snap = await tx.get(doc(db, 'games', pid));
+if (!snap.exists()) throw new Error('GAME_NOT_FOUND');
+const g = snap.data();
+if (g.status !== STATUS_PAUSED) throw new Error('NOT_PAUSED');
+const iAmX = currentUser.uid === g.playerX;
+const iAmO = currentUser.uid === g.playerO;
+if (!iAmX && !iAmO) throw new Error('NOT_MY_GAME');
+const winner = iAmX ? 'O' : 'X';
+const now = Date.now();
+tx.update(doc(db, 'games', pid), {
+status: STATUS_COMPLETED, winner: winner, endReason: 'surrender', endedAt: now
+});
+outcome = { winner, now, roomName: g.roomName };
+});
+if (outcome) {
+const after = await getDoc(doc(db, 'games', pid));
+if (after.exists()) upsertCatalogFromGame(pid, after.data());
+clearMyPausedRegistry();
+if (ui.hideResumeRequestModal) ui.hideResumeRequestModal(pid);
+ui.showTopNotification(`\u{1F3F3}\uFE0F Игра ${outcome.roomName || ''} сдана: поражение засчитано.`, false);
+}
+} catch (e) {
+const reason = e && e.message ? e.message : String(e);
+console.warn('Сдача паузной игры не выполнена:', reason);
+if (reason !== 'NOT_PAUSED' && reason !== 'GAME_NOT_FOUND') {
+ui.showTopNotification('\u26A0\uFE0F Не удалось сдать паузную игру. Повторите.', false);
+} else {
+clearMyPausedRegistry();
+if (ui.hideResumeRequestModal) ui.hideResumeRequestModal(pid);
+}
+}
+};
+window.returnToPausedGame = async function(btn) {
+const pid = (ui.getCurrentResumeRequestGameId && ui.getCurrentResumeRequestGameId()) || myPausedGameId;
+if (!pid || !currentUser) return;
+try {
+const snap = await getDoc(doc(db, 'games', pid));
+if (!snap.exists()) { clearMyPausedRegistry(); stopPausedWatch(); return; }
+const g = snap.data();
+if (g.status !== STATUS_PAUSED) { clearMyPausedRegistry(); stopPausedWatch(); return; }
+await holdOtherPausedGames(pid);
+if (bot.isBotMode()) {
+bot.stopBotGame();
+ui.showOnlineElements();
+} else if (currentGame && currentGame.id !== pid) {
+cleanupGame();
+}
+currentGame = { id: pid, ...g };
+myActiveGameId = pid;
+saveActiveGameId(pid);
+clearMyPausedRegistry();
+stopPausedWatch();
+if (ui.hideResumeRequestModal) ui.hideResumeRequestModal(pid);
+startGame(false);
+} catch (e) {
+console.warn('Не удалось вернуться в паузную игру:', e);
+ui.showTopNotification('\u26A0\uFE0F Не удалось вернуться в игру. Повторите.', false);
+}
+};
+async function doResumeGame(now) {
+const gameId = currentGame && currentGame.id;
+if (!gameId) return;
+let appliedTurnStart = null;
+let appliedPausedTotal = null;
+try {
+await runTransaction(db, async (tx) => {
+const snap = await tx.get(doc(db, 'games', gameId));
+if (!snap.exists()) throw new Error('GAME_NOT_FOUND');
+const g = snap.data();
+if (g.status !== STATUS_PAUSED) throw new Error('NOT_PAUSED');
+if (!g.pauseResumeX || !g.pauseResumeO) throw new Error('NOT_BOTH_READY');
+const frozen = g.turnRemainingFrozen != null ? g.turnRemainingFrozen : TURN_AUTO_END_TIME;
+const newTurnStart = now - (TURN_AUTO_END_TIME - frozen);
+const newPausedTotal = (g.pausedTotalMs || 0) + (now - (g.pausedAt || now));
+appliedTurnStart = newTurnStart;
+appliedPausedTotal = newPausedTotal;
+tx.update(doc(db, 'games', gameId), {
+status: STATUS_PLAYING, turnStartTime: newTurnStart, pausedTotalMs: newPausedTotal,
+pausedAt: null, turnRemainingFrozen: null, pauseResumeX: false, pauseResumeO: false,
+resumeHoldBy: null, resumeHoldByName: null, resumeHoldAt: null
+});
+});
+upsertCatalogFromGame(gameId, { ...currentGame, status: STATUS_PLAYING, pausedAt: null });
+try {
+await setDoc(activityRef(gameId), { playerXLastActivity: now, playerOLastActivity: now }, { merge: true });
+} catch (e) {
+console.warn('Не удалось освежить активность при возобновлении:', e);
+}
+core.gameState.playerXLastActivity = now;
+core.gameState.playerOLastActivity = now;
+lastResumeAt = Date.now();
+currentGame = {
+...currentGame,
+status: STATUS_PLAYING,
+pausedAt: null,
+turnRemainingFrozen: null,
+pauseResumeX: false,
+pauseResumeO: false,
+turnStartTime: appliedTurnStart != null ? appliedTurnStart : currentGame.turnStartTime,
+pausedTotalMs: appliedPausedTotal != null ? appliedPausedTotal : currentGame.pausedTotalMs
+};
+core.syncFromServer(currentGame);
+core.setGameStatus(STATUS_PLAYING);
+stopResumeWatchdog();
+if (myPausedGameId === gameId) clearMyPausedRegistry();
+ui.updateGameUI();
+ui.updatePauseUI();
+ui.showTopNotification('\u25B6\uFE0F Игра возобновлена', false);
+} catch (e) {
+const reason = e && e.message ? e.message : String(e);
+const code = (e && e.code) ? e.code : '';
+console.warn('Не удалось возобновить игру:', reason);
+if (reason === 'NOT_PAUSED') {
+lastResumeAt = Date.now();
+await mirrorActivityMarks(gameId);
+} else if (code === 'failed-precondition' || code === 'aborted') {
+lastResumeAt = Date.now();
+stopResumeWatchdog();
+await mirrorActivityMarks(gameId);
+} else if (reason !== 'NOT_BOTH_READY' && reason !== 'GAME_NOT_FOUND') {
+ui.showTopNotification('\u26A0\uFE0F Не удалось возобновить игру. Повторяем попытку...', false);
+scheduleResumeRetry();
+} else if (reason === 'NOT_BOTH_READY') {
+ensureResumeWatchdog();
+}
+}
+}
+function ensureResumeWatchdog() {
+if (resumeWatchdogTimer) return;
+resumeWatchdogTimer = setInterval(() => {
+const g = currentGame;
+if (g && g.status === STATUS_PAUSED && g.pauseResumeX && g.pauseResumeO) {
+doResumeGame(Date.now());
+} else {
+stopResumeWatchdog();
+}
+}, 2000);
+}
+function stopResumeWatchdog() {
+if (resumeWatchdogTimer) { clearInterval(resumeWatchdogTimer); resumeWatchdogTimer = null; }
+}
+let resumeWatchdogTimer = null;
+function scheduleResumeRetry() {
+if (resumeRetryTimer) return;
+resumeRetryTimer = setTimeout(() => {
+resumeRetryTimer = null;
+const g = currentGame;
+if (g && g.status === STATUS_PAUSED && g.pauseResumeX && g.pauseResumeO) doResumeGame(Date.now());
+}, 3000);
+}
+window.cancelPausedGame = async function(btn) {
+if (!currentGame || !currentGame.id || currentGame.status !== STATUS_PAUSED) return;
+try {
+await runTransaction(db, async (tx) => {
+const snap = await tx.get(doc(db, 'games', currentGame.id));
+if (!snap.exists()) throw new Error('GAME_NOT_FOUND');
+const g = snap.data();
+if (g.status !== STATUS_PAUSED) throw new Error('NOT_PAUSED');
+tx.update(doc(db, 'games', currentGame.id), {
+status: STATUS_CANCELLED, endReason: 'cancelled_by_player', endedAt: Date.now()
+});
+});
+upsertCatalogFromGame(currentGame.id, { ...currentGame, status: STATUS_CANCELLED, endReason: 'cancelled_by_player', endedAt: Date.now() });
+deleteDoc(activityRef(currentGame.id)).catch(() => {});
+} catch (e) {
+console.warn('Отмена игры не выполнена:', e && e.message ? e.message : e);
+}
+};
+async function endGameDuePauseExpired() {
+if (!currentGame || !currentGame.id) return;
+try {
+await runTransaction(db, async (tx) => {
+const snap = await tx.get(doc(db, 'games', currentGame.id));
+if (!snap.exists()) throw new Error('GAME_NOT_FOUND');
+const g = snap.data();
+if (g.status !== STATUS_PAUSED) throw new Error('NOT_PAUSED');
+if (Date.now() - (g.pausedAt || 0) < PAUSE_MAX_MS) throw new Error('NOT_EXPIRED');
+tx.update(doc(db, 'games', currentGame.id), {
+status: STATUS_CANCELLED, endReason: 'pause_expired', endedAt: Date.now()
+});
+});
+upsertCatalogFromGame(currentGame.id, { ...currentGame, status: STATUS_CANCELLED, endReason: 'pause_expired', endedAt: Date.now() });
+deleteDoc(activityRef(currentGame.id)).catch(() => {});
+} catch (e) {
+console.warn('Завершение по лимиту паузы не выполнено:', e && e.message ? e.message : e);
+}
+}
+export function endGameDuePauseExpiredIfOver() {
+if (!currentGame || currentGame.status !== STATUS_PAUSED) return false;
+const pauseRemaining = PAUSE_MAX_MS - (Date.now() - (currentGame.pausedAt || Date.now()));
+if (pauseRemaining <= 0) { endGameDuePauseExpired(); return true; }
+return false;
+}
+export function getPauseWarnMs() { return PAUSE_WARN_MS; }
+export function getIdleSleepTimeoutMs() { return IDLE_SLEEP_TIMEOUT; }
+export function getWaitingTimeoutMs() { return WAITING_TIMEOUT; }
+export function getPauseRemainingMs() {
+if (!currentGame || !currentGame.pausedAt) return PAUSE_MAX_MS;
+return PAUSE_MAX_MS - (Date.now() - currentGame.pausedAt);
+}
+export function setBanKickInactive() { banKickActive = false; }
+window.endGameDueDisconnect = async function(btn) {
+if (!currentGame || !currentGame.id) return;
+const now = Date.now();
+try {
+await runTransaction(db, async (tx) => {
+const snap = await tx.get(doc(db, 'games', currentGame.id));
+if (!snap.exists()) throw new Error('GAME_NOT_FOUND');
+const g = snap.data();
+if (g.status !== STATUS_PLAYING) throw new Error('NOT_PLAYING');
+tx.update(doc(db, 'games', currentGame.id), {
+status: STATUS_CANCELLED, endReason: 'opponent_disconnected', endedAt: now
+});
+});
+upsertCatalogFromGame(currentGame.id, { ...currentGame, status: STATUS_CANCELLED, endReason: 'opponent_disconnected', endedAt: now });
+deleteDoc(activityRef(currentGame.id)).catch(() => {});
+} catch (e) {
+console.warn('Завершение по дисконнекту не выполнено:', e && e.message ? e.message : e);
+}
+};
+export async function autoEndGame(reason) {
+if (!currentGame || !currentGame.id) return;
+const myS = currentUser.uid === core.gameState.playerX ? 'X' : 'O';
+const now = Date.now();
+try {
+await runTransaction(db, async (tx) => {
+const snap = await tx.get(doc(db, 'games', currentGame.id));
+if (!snap.exists()) throw new Error('GAME_NOT_FOUND');
+const g = snap.data();
+if (g.status !== STATUS_PLAYING) throw new Error('NOT_PLAYING');
+tx.update(doc(db, 'games', currentGame.id), {
+status: STATUS_COMPLETED, winner: OTHER[myS], endReason: reason, endedAt: now
+});
+});
+upsertCatalogFromGame(currentGame.id, { ...currentGame, status: STATUS_COMPLETED, winner: OTHER[myS], endReason: reason, endedAt: now });
+deleteDoc(activityRef(currentGame.id)).catch(() => {});
+} catch (e) {
+console.warn('Авто-завершение не выполнено:', e && e.message ? e.message : e);
+}
+}
+window.confirmSurrender = async function(btn) {
+ui.closeConfirmModal();
+if (!currentGame || !currentGame.id) return;
+const myS = currentUser.uid === core.gameState.playerX ? 'X' : 'O';
+const now = Date.now();
+try {
+await runTransaction(db, async (tx) => {
+const snap = await tx.get(doc(db, 'games', currentGame.id));
+if (!snap.exists()) throw new Error('GAME_NOT_FOUND');
+const g = snap.data();
+if (g.status !== STATUS_PLAYING) throw new Error('NOT_PLAYING');
+tx.update(doc(db, 'games', currentGame.id), {
+status: STATUS_COMPLETED, winner: OTHER[myS], endReason: 'surrender', endedAt: now
+});
+});
+upsertCatalogFromGame(currentGame.id, { ...currentGame, status: STATUS_COMPLETED, winner: OTHER[myS], endReason: 'surrender', endedAt: now });
+deleteDoc(activityRef(currentGame.id)).catch(() => {});
+} catch (e) {
+console.warn('Сдача не выполнена:', e && e.message ? e.message : e);
+}
+};
+function buildGameSummary() {
+if (!core.gameState.gameStartTime) return '';
+const endAt = (currentGame && currentGame.endedAt) || Date.now();
+const dur = Math.max(0, endAt - core.gameState.gameStartTime - (core.gameState.pausedTotalMs || 0));
+const movesArr = Object.values(core.gameState.moves);
+const total = movesArr.length;
+const myS = currentUser.uid === core.gameState.playerX ? 'X' : 'O';
+const mine = movesArr.filter((s) => s === myS).length;
+return `\n\u23F1 Длительность: ${ui.formatTime(dur)} • Ходов: ${total} (ваших: ${mine})`;
+}
+function endGame(winner, reason) {
+const gs = core.gameState;
+const myS = currentUser.uid === gs.playerX ? 'X' : 'O';
+let message;
+let iWon = false;
+if (winner === null) {
+if (reason === 'opponent_disconnected') message = '\u26AA Игра завершена.\nСоперник не переподключился.\nРезультат не засчитан.';
+else if (reason === 'pause_expired') message = '\u26AA Игра завершена.\nИстёк лимит паузы (72 часа).\nРезультат не засчитан.';
+else if (reason === 'cancelled_by_player') message = '\u26AA Игра отменена одним из игроков.\nРезультат не засчитан.';
+else if (reason === 'creator_left') message = '\u26AA Игра отменена: создатель вошёл в другую игру.\nРезультат не засчитан.';
+else if (reason === 'account_deleted') message = '\u{1F5D1}\uFE0F Игра отменена: аккаунт удалён.\nРезультат не засчитан.';
+else if (reason === 'account_banned') {
+if (banKickActive) message = '\u{1F6AB} Игра завершена: ваш аккаунт заблокирован.\nРезультат не засчитан.';
+else {
+const bannedName = (myS === 'X' ? currentGame.playerOName : currentGame.playerXName) || 'соперник';
+message = `\u{1F6AB} Игра завершена: ${bannedName} заблокирован.\nРезультат не засчитан.`;
+}
+}
+else if (reason === 'creator_dormant') message = '\u{1F4A4} Игра отменена: создатель не заходил 30+ дней.\nРезультат не засчитан.';
+else message = '\u26AA Игра завершена.\nРезультат не засчитан.';
+message += '\n\u{1F91D} ' + ui.randomPhrase(CANCEL_PHRASES);
+} else {
+iWon = (winner === myS);
+if (reason === 'timeout') message = iWon ? '\u{1F389} Вы победили!\nВремя соперника истекло.' : '\u{1F614} Время хода истекло.';
+else if (reason === 'surrender') message = iWon ? '\u{1F389} Соперник сдался!' : '\u{1F614} Вы сдались.';
+else message = iWon ? '\u{1F389} Вы победили!' : '\u{1F614} Вы проиграли';
+if (!iWon) message += '\n\u{1F4AA} ' + ui.randomPhrase(LOOSER_PHRASES);
+}
+message += buildGameSummary();
+const delay = gs.winningCells ? WIN_MODAL_DELAY : 100;
+setTimeout(() => {
+if (iWon) ui.spawnConfetti();
+ui.showResultModal(message);
+}, delay);
+}
+export async function deleteAccountTransactions() {
+let activeGames = [];
+try {
+const [gamesAsX, gamesAsO] = await Promise.all([
+getDocs(query(collection(db, 'games'), where('playerX', '==', currentUser.uid))),
+getDocs(query(collection(db, 'games'), where('playerO', '==', currentUser.uid)))
+]);
+const seenIds = new Set();
+gamesAsX.forEach(d => {
+const g = d.data();
+if ((g.status === STATUS_WAITING || g.status === STATUS_PLAYING || g.status === STATUS_PAUSED) && !seenIds.has(d.id)) { activeGames.push({ id: d.id, game: g }); seenIds.add(d.id); }
+});
+gamesAsO.forEach(d => {
+const g = d.data();
+if ((g.status === STATUS_WAITING || g.status === STATUS_PLAYING || g.status === STATUS_PAUSED) && !seenIds.has(d.id)) { activeGames.push({ id: d.id, game: g }); seenIds.add(d.id); }
+});
+} catch (e) {
+console.warn('Не удалось получить список игр:', e);
+}
+const now = Date.now();
+for (const { id, game } of activeGames) {
+try {
+await updateDoc(doc(db, 'games', id), { status: STATUS_CANCELLED, endReason: 'account_deleted', endedAt: now });
+upsertCatalogFromGame(id, { ...game, status: STATUS_CANCELLED, endReason: 'account_deleted', endedAt: now });
+deleteDoc(activityRef(id)).catch(() => {});
+} catch (e) {
+console.warn(`Не удалось отменить игру ${id}:`, e);
+}
+}
+try {
+await deleteDoc(doc(db, 'users', currentUser.uid));
+console.log('[DELETE] Документ пользователя удалён из Firestore');
+} catch (e) {
+console.warn('Не удалось удалить документ пользователя:', e);
+}
+try {
+localStorage.removeItem('myActiveGameId');
+localStorage.removeItem('myCreatedGameId_persistent');
+sessionStorage.removeItem('myCreatedGameId');
+localStorage.removeItem('xo5-my-paused-game');
+} catch (e) {}
+let authDeleted = false;
+try {
+await deleteUser(auth.currentUser);
+authDeleted = true;
+console.log('[DELETE] Аккаунт удалён из Authentication');
+} catch (delErr) {
+console.warn('Ошибка удаления из Authentication:', delErr.code, delErr.message);
+try { await signOut(auth); } catch (e) {}
+}
+return authDeleted;
+}
+export async function reauthForDelete(password) {
+const credential = EmailAuthProvider.credential(currentUser.email, password);
+await reauthenticateWithCredential(currentUser, credential);
+}
+export async function reauthenticateCurrent(password) {
+if (!currentUser) throw new Error('auth/no-current-user');
+const credential = EmailAuthProvider.credential(currentUser.email, password);
+await reauthenticateWithCredential(currentUser, credential);
+}
+export function getAuthObj() { return auth; }
+export function getDbObj() { return db; }
+export function cleanupGame() {
+bot.stopBotGame();
+ui.showOnlineElements();
+core.stopRenderLoop();
+ui.stopTimerUpdate();
+stopActivityUpdate();
+ui.stopOpponentCheck();
+stopCreatorHeartbeat();
+if (activityListener) { try { activityListener(); } catch (e) {} activityListener = null; }
+expireUndoWindow();
+clearNudgeProbe();
+if (resumeRetryTimer) { clearTimeout(resumeRetryTimer); resumeRetryTimer = null; }
+stopResumeWatchdog();
+stopPausedWatch();
+resumeBusy = false;
+undoUsedThisCycle = false;
+optimisticMove = null;
+moveInFlightPromise = null;
+core.resetCoreState();
+gameEndHandled = false;
+if (gameListener) { gameListener(); gameListener = null; }
+clearSavedActiveGameId();
+myActiveGameId = null;
+currentGame = null;
+}
+document.addEventListener('visibilitychange', () => {
+const lobbyActive = document.getElementById('lobby-screen').classList.contains('active');
+const gameActive = document.getElementById('game-screen').classList.contains('active');
+if (document.hidden) {
+if (lobbyActive && !ui.getLobbyPausedByVisibility()) {
+pauseLobbySubscriptions();
+ui.setLobbyPausedByVisibility(true);
+}
+} else {
+if (ui.getSleepMode()) return;
+if (lobbyActive && ui.getLobbyPausedByVisibility()) {
+ui.setLobbyPausedByVisibility(false);
+listenToAvailableGames();
+ui.startLobbyCleanup();
+ui.startLobbyCountdowns();
+startOrphanCheck();
+}
+if (gameActive) ui.timerTick();
+}
+});
+startConnectionMonitor();
+console.log(`%c[ONLINE] модуль онлайн загружен (online ${MODULE_VERSION})`, 'color: #4caf50; font-weight: bold;');
