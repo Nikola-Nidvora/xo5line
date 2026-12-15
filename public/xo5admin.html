@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>XO5 Admin — a1.1.7</title>
+<title>XO5 Admin — a1.1.8</title>
 <style>
   :root{
     --bg:#0f1419; --panel:#17202b; --panel2:#1d2836; --line:#2b3a4d;
@@ -191,7 +191,7 @@ setTimeout(function(){
     <span id="admin-connection-label" class="conn-label dim"></span>
     <div class="brand-block">
       <span class="title">XO5 ADMIN</span>
-      <span class="badge mono">a1.1.7</span>
+      <span class="badge mono">a1.1.8</span>
       <span class="title">XO5Line</span>
       <span class="badge mono" id="hdr-game-version">v...</span>
     </div>
@@ -458,7 +458,7 @@ setTimeout(function(){
     </div>
   </div>
 
-  <footer>xo5admin.html &middot; a1.1.7 &middot; сборка 2026-12-10 &middot;
+  <footer>xo5admin.html &middot; a1.1.8 &middot; сборка 2026-12-13 &middot;
     проект xo5line &middot; &copy; Ni.Coder &amp; Qwen</footer>
 </div>
 
@@ -471,8 +471,8 @@ setTimeout(function(){
 <script>
 (function(){
   'use strict';
-  var ADMIN_VERSION = 'a1.1.7';
-  var BUILD_DATE = '2026-12-10';
+  var ADMIN_VERSION = 'a1.1.8';
+  var BUILD_DATE = '2026-12-13';
   var DAY_MS = 86400000;
   var HOUR_MS = 3600000;
   var MIN_GAMES_FOR_RATE = 5;
@@ -1081,12 +1081,33 @@ setTimeout(function(){
       html += '<table><thead><tr><th class="th-checkbox"></th><th>Комната</th><th>Статус</th><th>Создатель</th><th>Последний ход</th><th>Дней без хода</th><th>Протухла</th><th>Тест</th></tr></thead><tbody>';
       rows.forEach(function(r){
         var cb = r.stale ? '<input type="checkbox" class="jan-checkbox jan-game-cb" data-id="' + r.id + '" checked>' : '';
-        html += '<tr><td class="td-checkbox">' + cb + '</td><td>' + escapeHtml(r.room) + '</td><td class="nw">' + escapeHtml(r.status) + '</td><td>' + escapeHtml(r.creator) + '</td><td class="nw">' + escapeHtml(fmtTs(r.lastMove)) + '</td><td>' + r.days + '</td><td>' + (r.stale ? '<span class="bad">ДА</span>' : '<span class="ok">нет</span>') + '</td><td><button class="small ghost" type="button" data-age="' + r.id + '">Состарить ход</button></td></tr>';
+        html += '<tr><td class="td-checkbox">' + cb + '</td><td>' + escapeHtml(r.room) + '</td><td class="nw">' + escapeHtml(r.status) + '</td><td>' + escapeHtml(r.creator) + '</td><td class="nw">' + escapeHtml(fmtTs(r.lastMove)) + '</td><td>' + r.days + '</td><td>' + (r.stale ? '<span class="bad">ДА</span>' : '<span class="ok">нет</span>') + '</td><td><button class="small ghost" type="button" data-age="' + r.id + '">Состарить игру</button></td></tr>';
       });
       html += '</tbody></table>';
       c.innerHTML = html;
       var selectAll = $('janGamesSelectAll');
       if (selectAll) { selectAll.addEventListener('change', function() { Array.prototype.forEach.call(c.querySelectorAll('.jan-game-cb'), function(cb) { cb.checked = selectAll.checked; }); }); }
+      // a1.1.8: BUG-B — восстановлен обработчик кнопки «Состарить игру» (data-age).
+      Array.prototype.forEach.call(c.querySelectorAll('button[data-age]'), function(btn){
+        btn.addEventListener('click', function(){
+          var gid = btn.getAttribute('data-age');
+          var row = btn.closest('tr');
+          var roomName = (row && row.cells && row.cells[1]) ? row.cells[1].textContent : gid;
+          var daysBack = thresholdDays + 1;
+          if (!window.confirm('Тестовая эмуляция: сдвинуть последний ход игры \u00AB' + roomName + '\u00BB на ' + daysBack + ' дн. назад (порог ' + thresholdDays + ' дн.)? Реальные данные игры изменяются.')) return;
+          btn.disabled = true;
+          db.collection('games').doc(gid).update({ turnStartTime: Date.now() - daysBack * DAY_MS })
+            .then(function(){
+              showToast('Игра состарена: ' + roomName);
+              return logAction('test_age_game', { id: gid, room: roomName, daysBack: daysBack });
+            })
+            .then(function(){ janGamesDryRun(); })
+            .catch(function(e){
+              showToast('Ошибка: ' + e.message);
+              btn.disabled = false;
+            });
+        });
+      });
       st.textContent = 'Пробный прогон завершён: протухших ' + res.stale.length + ' из ' + res.all.length + '.';
     }).catch(function(e){ markError(e, 'дворник-игры'); st.textContent = 'Ошибка: ' + e.message; });
   }
